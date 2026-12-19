@@ -6,6 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#07090e">
 <title>Diepte-venster</title>
+<meta name="app-version" content="1.2.0">
 <style>
   :root{--bg:#07090e;--fg:#e8ecf4;--dim:#8d96aa;--accent:#6ee7ff;--card:rgba(14,18,28,.86)}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -17,15 +18,32 @@
   #status i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#555;margin-right:7px}
   #status.ok i{background:#4ade80}#status.ok{color:var(--fg)}
   #status.bad i{background:#fb923c}
-  #gear{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));width:44px;height:44px;border-radius:50%;border:0;background:var(--card);color:var(--fg);font-size:20px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:none;cursor:pointer}
-  #panel{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:calc(max(12px,env(safe-area-inset-bottom)) + 54px);width:min(320px,calc(100vw - 24px));padding:16px;border-radius:16px;background:var(--card);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);display:none}
-  #panel.open{display:block}
-  #panel label{display:block;font-size:13px;color:var(--dim);margin:12px 0 4px}
-  #panel label:first-child{margin-top:0}
-  #panel label b{color:var(--fg);font-weight:600;float:right}
-  #panel input[type=range]{width:100%;accent-color:var(--accent)}
-  #panel .row{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
-  #panel small{display:block;color:var(--dim);margin-top:4px;font-size:12px}
+  #gear{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));width:48px;height:48px;border-radius:50%;border:0;background:var(--card);color:var(--fg);font-size:22px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:none;cursor:pointer}
+  #scrim{position:fixed;inset:0;background:rgba(3,5,9,.55);display:none;align-items:flex-end;justify-content:center;padding:max(12px,env(safe-area-inset-top)) 12px max(12px,env(safe-area-inset-bottom))}
+  #scrim.open{display:flex}
+  #sheet{width:min(440px,100%);max-height:100%;overflow:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;background:rgba(16,20,31,.96);border:1px solid rgba(255,255,255,.1);border-radius:20px;padding:18px 18px 14px}
+  #sheet .head{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+  #sheet h2{margin:0;font-size:20px;letter-spacing:-.01em}
+  #sheet .x{appearance:none;border:0;background:rgba(255,255,255,.08);color:var(--fg);width:34px;height:34px;border-radius:50%;font-size:15px;cursor:pointer}
+  #sheet section{padding:14px 0;border-top:1px solid rgba(255,255,255,.08)}
+  #sheet section:first-of-type{border-top:0}
+  #sheet h3{margin:0 0 8px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--dim)}
+  #sheet label{display:block;font-size:14px;margin:12px 0 4px}
+  #sheet label b{color:var(--accent);font-weight:600;float:right}
+  #sheet input[type=range]{width:100%;accent-color:var(--accent)}
+  #sheet .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+  #sheet small{display:block;color:var(--dim);margin-top:4px;font-size:12px}
+  #sheet .ver{display:flex;justify-content:space-between;font-size:14px;margin-bottom:10px}
+  #sheet .ver span:last-child{color:var(--dim)}
+  #umsg{min-height:1.3em;margin-top:8px;font-size:13px;color:var(--accent)}
+  #sheet .more{margin:6px 0 0;font-size:12px;color:var(--dim);text-align:center}
+  #scenes{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+  button.btn.sel,label.btn.sel{border-color:var(--accent);color:var(--accent);background:rgba(110,231,255,.12)}
+  label.btn{display:inline-block;text-align:center}
+  #stinfo{margin-top:8px;font-size:13px;color:var(--dim);min-height:1.3em}
+  #dmap{display:none;width:100%;max-width:160px;border-radius:8px;margin-top:8px;border:1px solid rgba(255,255,255,.15)}
+  button.btn:disabled{opacity:.4}
+  button.btn.primary{background:var(--accent);color:#04202a;border-color:transparent;font-weight:700}
   button.btn{appearance:none;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.07);color:var(--fg);padding:8px 12px;border-radius:10px;font:inherit;font-size:13px;cursor:pointer}
   button.btn:active{background:rgba(255,255,255,.16)}
   #intro{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(ellipse at center,rgba(7,9,14,.55),rgba(7,9,14,.92))}
@@ -53,17 +71,54 @@
   </div>
 </div>
 
-<button id="gear" aria-label="Instellingen">⚙</button>
-<div id="panel">
-  <label>Schermbreedte <b id="swv"></b></label>
-  <input type="range" id="sw" min="5" max="80" step="0.5">
-  <small>Meet de breedte van je scherm (cm). Dan klopt de diepte het best.</small>
-  <label>Effectsterkte <b id="gv"></b></label>
-  <input type="range" id="gain" min="0.4" max="2.5" step="0.05">
-  <div class="row">
-    <button class="btn" id="bPrev">Camerabeeld</button>
-    <button class="btn" id="bMode">Muis-modus</button>
-    <button class="btn" id="bFs">Volledig scherm</button>
+<button id="gear" aria-label="Menu">☰</button>
+<div id="scrim">
+  <div id="sheet" role="dialog" aria-label="Instellingen">
+    <div class="head"><h2>Instellingen</h2><button class="x" id="close" aria-label="Sluiten">✕</button></div>
+    <section>
+      <h3>Scène</h3>
+      <div id="scenes"></div>
+    </section>
+    <section>
+      <h3>Weergave</h3>
+      <label>Schermbreedte <b id="swv"></b></label>
+      <input type="range" id="sw" min="5" max="80" step="0.5">
+      <small>Meet de breedte van je scherm (cm). Dan klopt de diepte het best.</small>
+      <label>Effectsterkte <b id="gv"></b></label>
+      <input type="range" id="gain" min="0.4" max="2.5" step="0.05">
+      <div class="row">
+        <button class="btn" id="bPrev">Camerabeeld</button>
+        <button class="btn" id="bFs">Volledig scherm</button>
+      </div>
+    </section>
+    <section>
+      <h3>Tracking</h3>
+      <div class="row" style="margin-top:0"><button class="btn" id="bMode">Muis-modus</button></div>
+      <small>Wissel tussen hoofdtracking met de camera en bediening met muis of vinger.</small>
+    </section>
+    <section>
+      <h3>Stereofoto's (3D)</h3>
+      <small style="margin:0 0 8px">Maak twee foto's van hetzelfde onderwerp: eerst links, dan ongeveer 15 cm naar rechts verschoven. Houd de camera op gelijke hoogte, recht en op dezelfde kant gericht.</small>
+      <div class="row" style="margin-top:0">
+        <label class="btn">Linkerfoto<input type="file" accept="image/*" id="fL" hidden></label>
+        <label class="btn">Rechterfoto<input type="file" accept="image/*" id="fR" hidden></label>
+        <button class="btn" id="bSwap">Wissel links/rechts</button>
+      </div>
+      <div id="stinfo">Links: – · Rechts: –</div>
+      <canvas id="dmap" width="120" height="90"></canvas>
+      <label>Dieptesterkte <b id="dpv"></b></label>
+      <input type="range" id="depth" min="0.1" max="1.5" step="0.05">
+      <div class="row"><button class="btn primary" id="bStereo" disabled>Maak 3D</button></div>
+      <small>Klopt de diepte omgekeerd (dichtbij lijkt ver)? Tik dan op Wissel links/rechts en maak opnieuw.</small>
+    </section>
+    <section>
+      <h3>App</h3>
+      <div class="ver"><span>Versie</span><span id="ver"></span></div>
+      <button class="btn primary" id="bUpd">Zoek naar updates</button>
+      <div id="umsg" aria-live="polite"></div>
+      <small>Wist de opgeslagen bestanden van de app en laadt de pagina opnieuw in. Je instellingen blijven bewaard.</small>
+    </section>
+    <p class="more">Meer instellingen volgen later.</p>
   </div>
 </div>
 
@@ -81,7 +136,7 @@
 
   // ---------- instellingen ----------
   const small = matchMedia("(pointer:coarse)").matches && Math.min(innerWidth, innerHeight) < 700;
-  const settings = { sw: small ? 6.5 : 30, gain: 1 };
+  const settings = { sw: small ? 6.5 : 30, gain: 1, scene: "kamer", depth: 0.6 };
   try { Object.assign(settings, JSON.parse(localStorage.getItem("diepte-venster") || "{}")); } catch (e) {}
   const save = () => { try { localStorage.setItem("diepte-venster", JSON.stringify(settings)); } catch (e) {} };
 
@@ -101,39 +156,103 @@
   rim.position.set(-0.4, 0.3, 0.3);
   scene.add(rim);
 
-  const DEPTH = 1.6;          // diepte van de ruimte, in schermbreedtes
+  // STEREO-CORE-START
+  function boxBlur(src, dst, tmp, w, h, r) {
+    const n = 2 * r + 1;
+    for (let y = 0; y < h; y++) {
+      const o = y * w; let s = 0;
+      for (let k = -r; k <= r; k++) s += src[o + Math.min(w - 1, Math.max(0, k))];
+      for (let x = 0; x < w; x++) {
+        tmp[o + x] = s / n;
+        s += src[o + Math.min(w - 1, x + r + 1)] - src[o + Math.max(0, x - r)];
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      let s = 0;
+      for (let k = -r; k <= r; k++) s += tmp[Math.min(h - 1, Math.max(0, k)) * w + x];
+      for (let y = 0; y < h; y++) {
+        dst[y * w + x] = s / n;
+        s += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x];
+      }
+    }
+  }
+  function computeDisparity(gl, gr, w, h, maxD, r) {
+    const N = w * h, cost = new Float32Array(N), filt = new Float32Array(N), tmp = new Float32Array(N);
+    const best = new Float32Array(N).fill(Infinity), disp = new Float32Array(N);
+    for (let d = 0; d <= maxD; d++) {
+      for (let y = 0; y < h; y++) {
+        const o = y * w;
+        for (let x = 0; x < w; x++) cost[o + x] = x >= d ? Math.abs(gl[o + x] - gr[o + x - d]) : 0.6;
+      }
+      boxBlur(cost, filt, tmp, w, h, r);
+      for (let i = 0; i < N; i++) if (filt[i] < best[i]) { best[i] = filt[i]; disp[i] = d; }
+    }
+    return disp;
+  }
+  function median3(src, w, h) {
+    const out = new Float32Array(src.length), v = new Array(9);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let n = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++)
+        v[n++] = src[Math.min(h - 1, Math.max(0, y + dy)) * w + Math.min(w - 1, Math.max(0, x + dx))];
+      v.sort((a, b) => a - b);
+      out[y * w + x] = v[4];
+    }
+    return out;
+  }
+  // rgba-data van links en rechts (zelfde afmetingen) -> genormaliseerde diepte 0 (ver) .. 1 (dichtbij)
+  function stereoDepth(dl, dr, w, h) {
+    const N = w * h, tmp = new Float32Array(N), mean = new Float32Array(N);
+    const prep = d => {
+      const g = new Float32Array(N);
+      for (let i = 0; i < N; i++) g[i] = (0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]) / 255;
+      boxBlur(g, mean, tmp, w, h, 6);
+      for (let i = 0; i < N; i++) g[i] -= mean[i];   // belichtingsverschil tussen de foto's wegfilteren
+      return g;
+    };
+    const gl = prep(dl), gr = prep(dr);
+    const maxD = Math.round(w * 0.2);
+    let disp = computeDisparity(gl, gr, w, h, maxD, 4);
+    disp = median3(median3(disp, w, h), w, h);
+    const sm = new Float32Array(N);
+    boxBlur(disp, sm, tmp, w, h, 2);
+    const sorted = Float32Array.from(sm).sort();
+    const lo = sorted[Math.floor(N * 0.03)], hi = sorted[Math.floor(N * 0.97)];
+    const span = Math.max(hi - lo, 1e-3), nd = new Float32Array(N);
+    for (let i = 0; i < N; i++) nd[i] = Math.min(1, Math.max(0, (sm[i] - lo) / span));
+    return nd;
+  }
+  // STEREO-CORE-END
+
   let SH = innerHeight / innerWidth; // schermhoogte in schermbreedtes
   let room = null;
-  const spinners = [];
+  let stereo = null;                 // { cols, rows, nd, tex, aspect, geo }
+  const spinners = [], updaters = [];
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
   function segs(points, color, opacity = 1) {
     const g = new THREE.BufferGeometry().setFromPoints(points);
     return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity }));
   }
-  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const std = (c, r = 0.45, m = 0.1) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
+  const wall = (c, extra) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.95, metalness: 0, side: THREE.DoubleSide }, extra || {}));
+  function plane(g, w, h, mat, x, y, z, rx, ry, rz) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    m.position.set(x, y, z); m.rotation.set(rx || 0, ry || 0, rz || 0); g.add(m); return m;
+  }
+  function addSpin(g, mesh, x, y, z, spin = 0.4) {
+    mesh.position.set(x, y, z); g.add(mesh); mesh.userData.spin = spin; spinners.push(mesh); return mesh;
+  }
 
-  function buildRoom() {
-    if (room) {
-      scene.remove(room);
-      room.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
-    }
-    spinners.length = 0;
-    room = new THREE.Group();
-    const W = 1, H = SH, D = DEPTH, hx = W / 2, hy = H / 2;
+  // ===== Scène 1: Kamer =====
+  function sceneKamer(g) {
+    const W = 1, H = SH, D = 1.6, hx = W / 2, hy = H / 2;
+    plane(g, W, D, wall(0x151b2b), 0, -hy, -D / 2, -Math.PI / 2, 0, 0);   // vloer
+    plane(g, W, D, wall(0x10141f), 0, hy, -D / 2, Math.PI / 2, 0, 0);     // plafond
+    plane(g, D, H, wall(0x121828), -hx, 0, -D / 2, 0, Math.PI / 2, 0);    // links
+    plane(g, D, H, wall(0x121828), hx, 0, -D / 2, 0, -Math.PI / 2, 0);    // rechts
+    plane(g, W, H, wall(0x182036), 0, 0, -D, 0, 0, 0);                    // achterwand
 
-    // wanden
-    const wallMat = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95, metalness: 0, side: THREE.DoubleSide });
-    const plane = (w, h, c, pos, rot) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), wallMat(c));
-      m.position.copy(pos); m.rotation.set(rot[0], rot[1], rot[2]); room.add(m);
-    };
-    plane(W, D, 0x151b2b, V(0, -hy, -D / 2), [-Math.PI / 2, 0, 0]);     // vloer
-    plane(W, D, 0x10141f, V(0, hy, -D / 2), [Math.PI / 2, 0, 0]);       // plafond
-    plane(D, H, 0x121828, V(-hx, 0, -D / 2), [0, Math.PI / 2, 0]);      // links
-    plane(D, H, 0x121828, V(hx, 0, -D / 2), [0, -Math.PI / 2, 0]);      // rechts
-    plane(W, H, 0x182036, V(0, 0, -D), [0, 0, 0]);                       // achterwand
-
-    // lijnen in de diepte (tunnelgevoel)
     const nx = 8, ny = Math.max(2, Math.round(H / (W / nx)));
     const depthLines = [];
     for (let i = 0; i <= nx; i++) {
@@ -144,46 +263,37 @@
       const y = -hy + (j * H) / ny;
       depthLines.push(V(-hx, y, 0), V(-hx, y, -D), V(hx, y, 0), V(hx, y, -D));
     }
-    room.add(segs(depthLines, 0x3b5a8a, 0.55));
+    g.add(segs(depthLines, 0x3b5a8a, 0.55));
 
-    // raamwerk op vaste dieptes
-    const frames = [], accent = [];
-    const nz = 8;
+    const frames = [], accent = [], nz = 8;
     for (let k = 1; k <= nz; k++) {
       const z = -(k * D) / nz;
       const f = [V(-hx, -hy, z), V(hx, -hy, z), V(hx, -hy, z), V(hx, hy, z), V(hx, hy, z), V(-hx, hy, z), V(-hx, hy, z), V(-hx, -hy, z)];
       (k % 2 ? frames : accent).push(...f);
     }
-    room.add(segs(frames, 0x4a6fa5, 0.5));
-    room.add(segs(accent, 0x6ee7ff, 0.75));
-    // rasterlijnen op de achterwand
+    g.add(segs(frames, 0x4a6fa5, 0.5));
+    g.add(segs(accent, 0x6ee7ff, 0.75));
     const back = [];
     for (let i = 1; i < nx; i++) { const x = -hx + (i * W) / nx; back.push(V(x, -hy, -D), V(x, hy, -D)); }
     for (let j = 1; j < ny; j++) { const y = -hy + (j * H) / ny; back.push(V(-hx, y, -D), V(hx, y, -D)); }
-    room.add(segs(back, 0x2c4166, 0.6));
+    g.add(segs(back, 0x2c4166, 0.6));
 
-    // objecten
-    const std = (c, r = 0.45, m = 0.1) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
-    const add = (mesh, x, y, z, spin = 0.4) => { mesh.position.set(x, y, z); room.add(mesh); mesh.userData.spin = spin; spinners.push(mesh); return mesh; };
-
-    add(new THREE.Mesh(new THREE.TorusKnotGeometry(0.11, 0.035, 120, 16), std(0xff5d8f, 0.3, 0.3)), 0, 0, -D * 0.62, 0.35);
-    add(new THREE.Mesh(new THREE.SphereGeometry(0.06, 32, 20), std(0x6ee7ff, 0.25, 0.2)), 0.2, -0.02 * H, 0.22, 0.2);   // steekt vóór het scherm uit
-    add(new THREE.Mesh(new THREE.OctahedronGeometry(0.05), std(0xfacc15, 0.35, 0.2)), -0.22, 0.12 * H, 0.1, 0.8);       // ook vóór het scherm
+    addSpin(g, new THREE.Mesh(new THREE.TorusKnotGeometry(0.11, 0.035, 120, 16), std(0xff5d8f, 0.3, 0.3)), 0, 0, -D * 0.62, 0.35);
+    addSpin(g, new THREE.Mesh(new THREE.SphereGeometry(0.06, 32, 20), std(0x6ee7ff, 0.25, 0.2)), 0.2, -0.02 * H, 0.22, 0.2);
+    addSpin(g, new THREE.Mesh(new THREE.OctahedronGeometry(0.05), std(0xfacc15, 0.35, 0.2)), -0.22, 0.12 * H, 0.1, 0.8);
     const cubeCols = [0x4ade80, 0xa78bfa, 0xfb923c, 0x60a5fa, 0xf472b6, 0x34d399];
     const cubeSpots = [[-0.3, 0.22, -0.25], [0.28, -0.2, -0.45], [-0.25, -0.25, -0.75], [0.3, 0.2, -1.0], [-0.12, 0.3, -1.25], [0.12, -0.3, -1.4]];
     cubeSpots.forEach((p, i) => {
       const s = 0.06 + (i % 3) * 0.015;
-      add(new THREE.Mesh(new THREE.BoxGeometry(s, s, s), std(cubeCols[i])), p[0], p[1] * H, p[2], 0.5 + i * 0.1);
+      addSpin(g, new THREE.Mesh(new THREE.BoxGeometry(s, s, s), std(cubeCols[i])), p[0], p[1] * H, p[2], 0.5 + i * 0.1);
     });
-    // zuilen op de vloer
     [[-0.36, -0.2], [0.36, -0.55], [-0.36, -0.95], [0.36, -1.3]].forEach(([x, z], i) => {
       const h = 0.18 + (i % 2) * 0.12;
       const m = new THREE.Mesh(new THREE.BoxGeometry(0.07, h, 0.07), std(0x2a3550, 0.6, 0.3));
-      m.position.set(x, -hy + h / 2, z); room.add(m);
+      m.position.set(x, -hy + h / 2, z); g.add(m);
       const cap = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.012, 0.075), std(0x6ee7ff, 0.2, 0.1));
-      cap.position.set(x, -hy + h + 0.006, z); room.add(cap);
+      cap.position.set(x, -hy + h + 0.006, z); g.add(cap);
     });
-    // stofdeeltjes: sterke parallax-hint
     const N = 160, pos = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) {
       pos[i * 3] = (Math.random() - 0.5) * W * 0.95;
@@ -192,16 +302,262 @@
     }
     const pg = new THREE.BufferGeometry();
     pg.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    room.add(new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xffffff, size: 0.008, sizeAttenuation: true, transparent: true, opacity: 0.8 })));
+    g.add(new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xffffff, size: 0.008, sizeAttenuation: true, transparent: true, opacity: 0.8 })));
+  }
 
+  // ===== Scène 2: Aquarium =====
+  function makeFish(color, size) {
+    const f = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12), std(color, 0.35, 0.25));
+    body.scale.set(size, size * 0.55, size * 0.35); f.add(body);
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(size * 0.45, size * 0.8, 4), std(color, 0.5, 0.1));
+    tail.rotation.z = Math.PI / 2; tail.position.x = -size * 1.4; tail.scale.z = 0.35; f.add(tail);
+    const fin = new THREE.Mesh(new THREE.ConeGeometry(size * 0.25, size * 0.5, 3), std(color, 0.5, 0.1));
+    fin.position.set(-size * 0.1, size * 0.55, 0); fin.scale.z = 0.3; f.add(fin);
+    const eyeM = new THREE.MeshBasicMaterial({ color: 0x050505 });
+    [1, -1].forEach(s => {
+      const e = new THREE.Mesh(new THREE.SphereGeometry(size * 0.09, 8, 6), eyeM);
+      e.position.set(size * 0.62, size * 0.14, s * size * 0.27); f.add(e);
+    });
+    return f;
+  }
+  function sceneAquarium(g) {
+    const W = 1, H = SH, D = 1.8, hx = W / 2, hy = H / 2;
+    const water = 0x0a4a6e;
+    scene.background = new THREE.Color(water);
+    scene.fog = new THREE.Fog(water, 0.25, 2.7);
+    plane(g, W, D, wall(0xc8b07a), 0, -hy, -D / 2, -Math.PI / 2, 0, 0);            // zand
+    plane(g, D, H, wall(0x0b4f78), -hx, 0, -D / 2, 0, Math.PI / 2, 0);
+    plane(g, D, H, wall(0x0b4f78), hx, 0, -D / 2, 0, -Math.PI / 2, 0);
+    plane(g, W, H, wall(0x0d6a9a), 0, 0, -D, 0, 0, 0);
+    plane(g, W, D, new THREE.MeshBasicMaterial({ color: 0x7fdcff, transparent: true, opacity: 0.35, side: THREE.DoubleSide }), 0, hy, -D / 2, Math.PI / 2, 0, 0); // wateroppervlak
+    // rotsen
+    [[-0.3, -0.5, 0.07], [0.33, -0.9, 0.1], [0.1, -1.4, 0.13], [-0.35, -1.2, 0.09]].forEach(([x, z, s]) => {
+      const r = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), std(0x6b7280, 0.9, 0));
+      r.position.set(x, -hy + s * 0.55, z); r.rotation.set(x * 5, z * 3, 0); g.add(r);
+    });
+    // planten die zwaaien
+    const plantCols = [0x1f9d55, 0x2fbf71, 0x14803d, 0x4ade80];
+    const plantSpots = [[-0.4, -0.3, 0.3], [-0.2, -0.8, 0.4], [0.38, -0.35, 0.28], [0.25, -1.1, 0.45], [-0.05, -1.5, 0.5], [0.42, -1.5, 0.35], [-0.42, -1.4, 0.4]];
+    plantSpots.forEach(([x, z, h0], pi) => {
+      const hh = Math.min(h0, H * 0.7);
+      for (let k = 0; k < 4; k++) {
+        const pivot = new THREE.Group();
+        pivot.position.set(x + (k - 1.5) * 0.018, -hy, z + ((k % 2) - 0.5) * 0.02);
+        const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.011, hh * (0.75 + 0.12 * k), 6), std(plantCols[(pi + k) % 4], 0.8, 0));
+        blade.position.y = hh * (0.75 + 0.12 * k) / 2;
+        pivot.add(blade); g.add(pivot);
+        const ph = pi * 1.3 + k;
+        updaters.push(t => { pivot.rotation.z = Math.sin(t * 0.9 + ph) * 0.12 + (k - 1.5) * 0.04; pivot.rotation.x = Math.cos(t * 0.7 + ph) * 0.08; });
+      }
+    });
+    // vissen
+    const fishDefs = [
+      [0xff8a1f, 0.045, 0.0, 0.0, 0.05, 0.32, 0.18, 0.55, 0.0],
+      [0xfacc15, 0.04, -0.1, 0.05, -0.35, 0.34, 0.25, 0.42, 1.7],
+      [0x60a5fa, 0.05, 0.1, -0.05, -0.7, 0.3, 0.3, 0.35, 3.1],
+      [0xf472b6, 0.038, 0.0, 0.08, -1.0, 0.35, 0.35, 0.5, 4.4],
+      [0xa3e635, 0.055, 0.05, -0.1, -1.3, 0.36, 0.3, 0.3, 2.2],
+      [0xff5d5d, 0.04, -0.05, 0.02, -0.55, 0.28, 0.4, 0.6, 5.2]
+    ];
+    fishDefs.forEach(([col, size, cx, cyk, cz, ax, az, sp, ph]) => {
+      const fish = makeFish(col, size); g.add(fish);
+      const cy = cyk * H;
+      updaters.push(t => {
+        const a = sp * t + ph;
+        fish.position.set(cx + ax * Math.sin(a), cy + 0.03 * Math.sin(a * 2.3), cz + az * Math.cos(a));
+        const vx = ax * sp * Math.cos(a), vz = -az * sp * Math.sin(a);
+        fish.rotation.y = Math.atan2(-vz, vx) + Math.sin(t * 8 + ph) * 0.12;
+      });
+    });
+    // luchtbellen
+    const NB = 50, bp = new Float32Array(NB * 3), bs = [];
+    for (let i = 0; i < NB; i++) {
+      bp[i * 3] = (Math.random() - 0.5) * 0.9; bp[i * 3 + 1] = (Math.random() - 0.5) * H; bp[i * 3 + 2] = -Math.random() * D + 0.1;
+      bs.push(0.04 + Math.random() * 0.08);
+    }
+    const bg = new THREE.BufferGeometry();
+    const battr = new THREE.BufferAttribute(bp, 3);
+    bg.setAttribute("position", battr);
+    g.add(new THREE.Points(bg, new THREE.PointsMaterial({ color: 0xd8f3ff, size: 0.014, sizeAttenuation: true, transparent: true, opacity: 0.75 })));
+    updaters.push((t, dt) => {
+      for (let i = 0; i < NB; i++) {
+        bp[i * 3 + 1] += bs[i] * dt;
+        bp[i * 3] += Math.sin(t * 2 + i) * 0.0004;
+        if (bp[i * 3 + 1] > hy) bp[i * 3 + 1] = -hy;
+      }
+      battr.needsUpdate = true;
+    });
+  }
+
+  // ===== Scène 3: Gang =====
+  function checkerTexture() {
+    const c = document.createElement("canvas"); c.width = c.height = 64;
+    const x = c.getContext("2d");
+    x.fillStyle = "#1b2233"; x.fillRect(0, 0, 64, 64);
+    x.fillStyle = "#26304a"; x.fillRect(0, 0, 32, 32); x.fillRect(32, 32, 32, 32);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(4, 16);
+    return t;
+  }
+  function sceneGang(g) {
+    const W = 1, H = SH, D = 4, hx = W / 2, hy = H / 2;
+    const bgc = 0x05060a;
+    scene.background = new THREE.Color(bgc);
+    scene.fog = new THREE.Fog(bgc, 0.7, 4.4);
+    plane(g, W, D, new THREE.MeshStandardMaterial({ map: checkerTexture(), roughness: 0.5, metalness: 0.2 }), 0, -hy, -D / 2, -Math.PI / 2, 0, 0);
+    plane(g, W, D, wall(0x1a2030), 0, hy, -D / 2, Math.PI / 2, 0, 0);
+    plane(g, D, H, wall(0x2a3550), -hx, 0, -D / 2, 0, Math.PI / 2, 0);
+    plane(g, D, H, wall(0x2a3550), hx, 0, -D / 2, 0, -Math.PI / 2, 0);
+    plane(g, W, H, wall(0x101420), 0, 0, -D, 0, 0, 0);
+    // plafondlampen
+    const lampM = new THREE.MeshBasicMaterial({ color: 0xfff1c9 });
+    for (let k = 0; k < 6; k++) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.012, 0.07), lampM);
+      m.position.set(0, hy - 0.006, -0.35 - k * 0.7); g.add(m);
+    }
+    [-0.9, -2.6].forEach(z => {
+      const l = new THREE.PointLight(0xffe2b0, 0.9, 2.4, 1.4); l.position.set(0, hy - 0.1, z); g.add(l);
+    });
+    // deuren
+    const doorH = Math.min(H * 0.8, 0.6), doorW = 0.16;
+    const doorCols = [0x8b3a3a, 0x3a6b8b, 0x4b7a3a, 0x8b6f3a];
+    [-0.6, -1.5, -2.4, -3.2].forEach((z, i) => {
+      [-1, 1].forEach(side => {
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(0.012, doorH + 0.02, doorW + 0.02), std(0x0e1018, 0.9, 0));
+        frame.position.set(side * (hx - 0.006), -hy + (doorH + 0.02) / 2, z); g.add(frame);
+        const door = new THREE.Mesh(new THREE.BoxGeometry(0.016, doorH, doorW), std(doorCols[(i + (side > 0 ? 1 : 0)) % 4], 0.6, 0.1));
+        door.position.set(side * (hx - 0.008), -hy + doorH / 2, z); g.add(door);
+        const sign = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.015, 0.07), new THREE.MeshBasicMaterial({ color: 0x9ae6b4 }));
+        sign.position.set(side * (hx - 0.009), -hy + doorH + 0.04, z); g.add(sign);
+      });
+    });
+    // buizen langs het plafond
+    [-1, 1].forEach(side => {
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, D, 10), std(0x6b7280, 0.5, 0.6));
+      p.rotation.x = Math.PI / 2; p.position.set(side * (hx - 0.04), hy - 0.04, -D / 2); g.add(p);
+    });
+    // lichtgevende deur aan het einde
+    const endDoor = new THREE.Mesh(new THREE.PlaneGeometry(0.25, Math.min(H * 0.7, 0.5)), new THREE.MeshBasicMaterial({ color: 0xbfe6ff }));
+    endDoor.position.set(0, -hy + Math.min(H * 0.7, 0.5) / 2, -D + 0.005); g.add(endDoor);
+    const el = new THREE.PointLight(0xbfe6ff, 1.1, 1.8, 1.5); el.position.set(0, 0, -D + 0.3); g.add(el);
+    // zwevend lichtje vóór het scherm
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.03, 20, 14), new THREE.MeshBasicMaterial({ color: 0x6ee7ff }));
+    g.add(orb);
+    updaters.push(t => orb.position.set(0.16 + Math.sin(t * 0.6) * 0.04, -0.04 * H + Math.sin(t * 1.1) * 0.02, 0.25));
+  }
+
+  // ===== Scène 4: Ruimte =====
+  function sceneRuimte(g) {
+    const H = SH;
+    scene.background = new THREE.Color(0x02030a);
+    const dl = new THREE.DirectionalLight(0xfff0d8, 1.4); dl.position.set(-1, 0.6, 1); g.add(dl);
+    const NS = 700, sp = new Float32Array(NS * 3);
+    for (let i = 0; i < NS; i++) {
+      sp[i * 3] = (Math.random() - 0.5) * 6; sp[i * 3 + 1] = (Math.random() - 0.5) * 6 * Math.max(H, 1); sp[i * 3 + 2] = -Math.random() * 25 + 0.4;
+    }
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute("position", new THREE.BufferAttribute(sp, 3));
+    g.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xffffff, size: 0.012, sizeAttenuation: true })));
+    const planet = new THREE.Mesh(new THREE.SphereGeometry(0.4, 48, 32), std(0x4f7cff, 0.8, 0));
+    planet.position.set(0.3, 0.05 * H, -3.6); g.add(planet);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.85, 80), new THREE.MeshBasicMaterial({ color: 0xd9c28a, transparent: true, opacity: 0.55, side: THREE.DoubleSide }));
+    ring.position.copy(planet.position); ring.rotation.set(Math.PI / 2.4, 0.2, 0); g.add(ring);
+    updaters.push((t, dt) => { planet.rotation.y += dt * 0.05; });
+    const moon = new THREE.Mesh(new THREE.SphereGeometry(0.08, 24, 16), std(0xbfc4cf, 0.9, 0));
+    g.add(moon);
+    updaters.push(t => moon.position.set(-0.45 + Math.sin(t * 0.15) * 0.08, 0.2 * H, -1.8 + Math.cos(t * 0.15) * 0.1));
+    for (let i = 0; i < 14; i++) {
+      const r = 0.012 + Math.random() * 0.03;
+      const a = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), std(0x7a7f8c, 0.95, 0));
+      addSpin(g, a, (Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * H * 0.9, 0.2 - Math.random() * 2.6, 0.1 + Math.random() * 0.5);
+    }
+  }
+
+  // ===== Scène 5: Stereofoto (uit twee foto's) =====
+  function stereoPositions() {
+    if (!stereo || !stereo.geo) return;
+    const { cols, rows, nd, aspect, geo } = stereo;
+    const imgW = 1.15 * Math.max(1, SH * aspect), imgH = imgW / aspect;
+    const relief = settings.depth, refEz = Math.max((small ? 30 : 55) / settings.sw, 0.8);
+    const pos = geo.attributes.position;
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        const k = j * cols + i;
+        const z = relief * (nd[k] - 0.8);
+        const s = (refEz - z) / refEz;   // zo dat het beeld vanuit de neutrale positie vlak lijkt
+        pos.setXYZ(k, (i / (cols - 1) - 0.5) * imgW * s, (0.5 - j / (rows - 1)) * imgH * s, z);
+      }
+    }
+    pos.needsUpdate = true;
+  }
+  function sceneStereo(g) {
+    if (!stereo) return;
+    const { cols, rows, nd, tex } = stereo;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(cols * rows * 3), 3));
+    const uv = new Float32Array(cols * rows * 2);
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      uv[(j * cols + i) * 2] = i / (cols - 1); uv[(j * cols + i) * 2 + 1] = 1 - j / (rows - 1);
+    }
+    geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+    const idx = [];
+    for (let j = 0; j < rows - 1; j++) for (let i = 0; i < cols - 1; i++) {
+      const a = j * cols + i, b = a + 1, c = a + cols, d = c + 1;
+      const mn = Math.min(nd[a], nd[b], nd[c], nd[d]), mx = Math.max(nd[a], nd[b], nd[c], nd[d]);
+      if (mx - mn > 0.3) continue;       // geen rekkende driehoeken over diepte-sprongen
+      idx.push(a, c, b, b, c, d);
+    }
+    geo.setIndex(idx);
+    stereo.geo = geo;
+    stereoPositions();
+    g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide })));
+  }
+
+  // ---------- scène-register ----------
+  const SCENES = [
+    { id: "kamer", name: "Kamer", build: sceneKamer },
+    { id: "aquarium", name: "Aquarium", build: sceneAquarium },
+    { id: "gang", name: "Gang", build: sceneGang },
+    { id: "ruimte", name: "Ruimte", build: sceneRuimte }
+  ];
+  let sceneId = SCENES.some(s => s.id === settings.scene) ? settings.scene : "kamer";
+
+  function buildScene() {
+    if (room) {
+      scene.remove(room);
+      room.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+    }
+    spinners.length = 0; updaters.length = 0;
+    scene.fog = null; scene.background = new THREE.Color(0x07090e);
+    room = new THREE.Group();
+    (sceneId === "stereo" ? sceneStereo : SCENES.find(s => s.id === sceneId).build)(room);
     scene.add(room);
+    renderSceneButtons();
+  }
+  function setScene(id) {
+    if (id === "stereo" && !stereo) return;
+    sceneId = id; settings.scene = id; save(); buildScene();
+  }
+  function renderSceneButtons() {
+    const box = $("scenes"); if (!box) return;
+    box.innerHTML = "";
+    const list = SCENES.slice();
+    if (stereo) list.push({ id: "stereo", name: "Stereofoto" });
+    list.forEach(s => {
+      const b = document.createElement("button");
+      b.className = "btn" + (s.id === sceneId ? " sel" : "");
+      b.textContent = s.name;
+      b.onclick = () => { setScene(s.id); closeSheet(); };
+      box.appendChild(b);
+    });
   }
 
   function resize() {
     const w = innerWidth, h = innerHeight;
     renderer.setSize(w, h, false);
     SH = h / w;
-    buildRoom();
+    buildScene();
   }
   addEventListener("resize", resize);
   resize();
@@ -313,21 +669,63 @@
     target.z = settings.sw >= 20 ? 55 : 30;
   });
 
-  // ---------- instellingen-paneel ----------
-  const panel = $("panel");
+  // ---------- instellingen-venster ----------
+  const APP_VERSION = "1.2.0";
+  const scrim = $("scrim");
   function syncUi() {
     $("sw").value = settings.sw; $("swv").textContent = settings.sw + " cm";
+    $("depth").value = settings.depth; $("dpv").textContent = Number(settings.depth).toFixed(2);
     $("gain").value = settings.gain; $("gv").textContent = "×" + Number(settings.gain).toFixed(2);
   }
   syncUi();
-  $("gear").onclick = () => panel.classList.toggle("open");
-  $("sw").oninput = e => { settings.sw = parseFloat(e.target.value); syncUi(); save(); };
+  $("ver").textContent = APP_VERSION;
+  const openSheet = () => scrim.classList.add("open");
+  const closeSheet = () => scrim.classList.remove("open");
+  $("gear").onclick = openSheet;
+  $("close").onclick = closeSheet;
+  scrim.addEventListener("pointerdown", e => { if (e.target === scrim) closeSheet(); });
+  addEventListener("keydown", e => { if (e.key === "Escape") closeSheet(); });
+  $("sw").oninput = e => { settings.sw = parseFloat(e.target.value); syncUi(); save(); if (sceneId === "stereo") stereoPositions(); };
   $("gain").oninput = e => { settings.gain = parseFloat(e.target.value); syncUi(); save(); };
+
+  // Zoek naar updates: haalt de nieuwste index vers op, wist caches en laadt de site opnieuw in
+  let updating = false;
+  async function checkUpdates() {
+    if (updating) return;
+    updating = true;
+    const msg = t => { $("umsg").textContent = t; };
+    msg("Zoeken naar updates…");
+    try {
+      const base = location.href.split("#")[0].split("?")[0];
+      const res = await fetch(base + "?nocache=" + Date.now(), { cache: "reload" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const html = await res.text();
+      const m = html.match(/<meta name="app-version" content="([^"]+)"/);
+      const remote = m ? m[1] : null;
+      if ("serviceWorker" in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r => r.unregister()));
+      }
+      if (window.caches) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map(k => caches.delete(k)));
+      }
+      msg(remote && remote !== APP_VERSION
+        ? `Nieuwe versie ${remote} gevonden, laden…`
+        : "Cache gewist, pagina wordt opnieuw geladen…");
+      setTimeout(() => location.replace(base + "?v=" + Date.now()), 900);
+    } catch (e) {
+      console.error(e);
+      msg("Controleren mislukt. Ben je online?");
+      updating = false;
+    }
+  }
+  $("bUpd").onclick = checkUpdates;
   $("bPrev").onclick = () => cam.classList.toggle("show");
   $("bMode").onclick = async () => {
     if (mode === "cam") startMouse();
     else if (detector) { mode = "cam"; $("bMode").textContent = "Muis-modus"; setStatus("Zoek je gezicht…"); }
-    else { panel.classList.remove("open"); $("intro").style.display = "flex"; }
+    else { closeSheet(); $("intro").style.display = "flex"; }
   };
   const fsEl = document.documentElement;
   const canFs = fsEl.requestFullscreen || fsEl.webkitRequestFullscreen;
@@ -338,6 +736,69 @@
       else (fsEl.requestFullscreen || fsEl.webkitRequestFullscreen).call(fsEl);
     } catch (e) {}
   };
+
+
+  // ---------- stereofoto's maken ----------
+  const sfiles = { L: null, R: null };
+  let swapLR = false;
+  const tick = () => new Promise(r => setTimeout(r, 30));
+  function stInfo(msg) {
+    $("stinfo").textContent = msg || `Links: ${sfiles.L ? "✓ " + sfiles.L.name.slice(0, 18) : "–"} · Rechts: ${sfiles.R ? "✓ " + sfiles.R.name.slice(0, 18) : "–"}`;
+    $("bStereo").disabled = !(sfiles.L && sfiles.R);
+  }
+  $("fL").onchange = e => { sfiles.L = e.target.files[0] || null; stInfo(); };
+  $("fR").onchange = e => { sfiles.R = e.target.files[0] || null; stInfo(); };
+  $("bSwap").onclick = () => { swapLR = !swapLR; $("bSwap").classList.toggle("sel", swapLR); };
+  $("depth").oninput = e => { settings.depth = parseFloat(e.target.value); syncUi(); save(); if (sceneId === "stereo") stereoPositions(); };
+  async function loadBitmap(file) {
+    try { return await createImageBitmap(file, { imageOrientation: "from-image" }); }
+    catch (e) {
+      return await new Promise((res, rej) => {
+        const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("Foto kon niet gelezen worden"));
+        im.src = URL.createObjectURL(file);
+      });
+    }
+  }
+  function drawDepthPreview(nd, w, h) {
+    const c = $("dmap"); c.width = w; c.height = h; c.style.display = "block";
+    const x = c.getContext("2d"), im = x.createImageData(w, h);
+    for (let i = 0; i < w * h; i++) { const v = Math.round(nd[i] * 255); im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = v; im.data[i * 4 + 3] = 255; }
+    x.putImageData(im, 0, 0);
+  }
+  async function makeStereo() {
+    $("bStereo").disabled = true;
+    try {
+      stInfo("Foto's laden…"); await tick();
+      let A = sfiles.L, B = sfiles.R;
+      if (swapLR) [A, B] = [B, A];
+      const [bl, br] = await Promise.all([loadBitmap(A), loadBitmap(B)]);
+      const aspect = bl.width / bl.height;
+      const w = 240, h = Math.max(8, Math.round(w / aspect));
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      const cx = c.getContext("2d", { willReadFrequently: true });
+      cx.drawImage(bl, 0, 0, w, h); const dl = cx.getImageData(0, 0, w, h).data;
+      cx.drawImage(br, 0, 0, w, h); const dr = cx.getImageData(0, 0, w, h).data;
+      stInfo("Dieptekaart berekenen…"); await tick();
+      const nd = stereoDepth(dl, dr, w, h);
+      const tw = Math.min(1024, bl.width), th = Math.round(tw / aspect);
+      const tc = document.createElement("canvas"); tc.width = tw; tc.height = th;
+      tc.getContext("2d").drawImage(bl, 0, 0, tw, th);
+      const tex = new THREE.CanvasTexture(tc);
+      tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+      if (stereo && stereo.tex) stereo.tex.dispose();
+      stereo = { cols: w, rows: h, nd, tex, aspect, geo: null };
+      if (bl.close) bl.close(); if (br.close) br.close();
+      drawDepthPreview(nd, w, h);
+      stInfo("3D klaar ✓ (wit = dichtbij, zwart = ver)");
+      setScene("stereo"); closeSheet();
+    } catch (e) {
+      console.error(e);
+      stInfo("Mislukt: " + (e.message || e));
+    } finally {
+      $("bStereo").disabled = !(sfiles.L && sfiles.R);
+    }
+  }
+  $("bStereo").onclick = makeStereo;
 
   // ---------- render-lus ----------
   const clock = new THREE.Clock();
@@ -380,7 +841,8 @@
     camera.projectionMatrix.makePerspective(l, r, t, b, n, far);
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
 
-    const dt = clock.getDelta();
+    const dt = clock.getDelta(), tt = clock.elapsedTime;
+    for (const u of updaters) u(tt, dt);
     for (const m of spinners) { m.rotation.x += dt * m.userData.spin; m.rotation.y += dt * m.userData.spin * 1.3; }
     renderer.render(scene, camera);
   }
