@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#07090e">
 <title>Diepte-venster</title>
-<meta name="app-version" content="1.3.0">
+<meta name="app-version" content="1.4.0">
 <style>
   :root{--bg:#07090e;--fg:#e8ecf4;--dim:#8d96aa;--accent:#6ee7ff;--card:rgba(14,18,28,.86)}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -41,6 +41,7 @@
   #scenes{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
   button.btn.sel,label.btn.sel{border-color:var(--accent);color:var(--accent);background:rgba(110,231,255,.12)}
   #sheet label.btn{display:inline-block;text-align:center;margin:0;font-size:13px;position:relative;overflow:hidden;cursor:pointer}
+  #sheet label.btn.primary{background:var(--accent);color:#04202a;border-color:transparent;font-weight:700}
   #sheet label.btn.done{border-color:#4ade80;color:#4ade80}
   #sheet label.btn input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:0}
   #stinfo{margin-top:8px;font-size:13px;color:var(--dim);min-height:1.3em}
@@ -105,6 +106,11 @@
     <section>
       <h3>Stereofoto's (3D)</h3>
       <small style="margin:0 0 8px">Maak twee foto's van hetzelfde onderwerp: eerst links, dan ongeveer 15 cm naar rechts verschoven. Houd de camera op gelijke hoogte, recht en op dezelfde kant gericht.</small>
+      <div class="row" style="margin-top:0">
+        <label class="btn primary" id="lS">Ruimtelijke iPhone-foto<input type="file" accept="image/heic,image/heif,.heic,.heif" id="fS"></label>
+      </div>
+      <small>Een ruimtelijke foto (iPhone 15 Pro of nieuwer) bevat al links en rechts in één bestand. Kies hem uit Bestanden of Foto's.</small>
+      <small style="margin:10px 0 6px">Of kies zelf twee losse foto's:</small>
       <div class="row" style="margin-top:0">
         <label class="btn" id="lL">Linkerfoto<input type="file" accept="image/*" id="fL"></label>
         <label class="btn" id="lR">Rechterfoto<input type="file" accept="image/*" id="fR"></label>
@@ -185,18 +191,29 @@
       }
     }
   }
+  // Blokvergelijking met subpixel-verfijning. Geeft { disp, cost } terug (cost = gemiddelde beste kost).
   function computeDisparity(gl, gr, w, h, maxD, r) {
-    const N = w * h, cost = new Float32Array(N), filt = new Float32Array(N), tmp = new Float32Array(N);
-    const best = new Float32Array(N).fill(Infinity), disp = new Float32Array(N);
+    const N = w * h, cost = new Float32Array(N), filt = new Float32Array(N), tmp = new Float32Array(N), prev = new Float32Array(N);
+    const best = new Float32Array(N).fill(Infinity), bestD = new Int16Array(N), cm = new Float32Array(N), cp = new Float32Array(N);
     for (let d = 0; d <= maxD; d++) {
       for (let y = 0; y < h; y++) {
         const o = y * w;
         for (let x = 0; x < w; x++) cost[o + x] = x >= d ? Math.abs(gl[o + x] - gr[o + x - d]) : 0.6;
       }
       boxBlur(cost, filt, tmp, w, h, r);
-      for (let i = 0; i < N; i++) if (filt[i] < best[i]) { best[i] = filt[i]; disp[i] = d; }
+      for (let i = 0; i < N; i++) {
+        if (d > 0 && bestD[i] === d - 1) cp[i] = filt[i];
+        if (filt[i] < best[i]) { best[i] = filt[i]; bestD[i] = d; cm[i] = d > 0 ? prev[i] : filt[i]; cp[i] = filt[i]; }
+      }
+      prev.set(filt);
     }
-    return disp;
+    const disp = new Float32Array(N); let sum = 0;
+    for (let i = 0; i < N; i++) {
+      const den = cm[i] - 2 * best[i] + cp[i];
+      const off = den > 1e-6 && bestD[i] > 0 && bestD[i] < maxD ? Math.max(-0.5, Math.min(0.5, 0.5 * (cm[i] - cp[i]) / den)) : 0;
+      disp[i] = bestD[i] + off; sum += best[i];
+    }
+    return { disp, cost: sum / N };
   }
   function median3(src, w, h) {
     const out = new Float32Array(src.length), v = new Array(9);
@@ -209,19 +226,22 @@
     }
     return out;
   }
+  function prepGray(d, w, h) {
+    const N = w * h, tmp = new Float32Array(N), mean = new Float32Array(N), g = new Float32Array(N);
+    for (let i = 0; i < N; i++) g[i] = (0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]) / 255;
+    boxBlur(g, mean, tmp, w, h, 6);
+    for (let i = 0; i < N; i++) g[i] -= mean[i];   // belichtingsverschil tussen de foto's wegfilteren
+    return g;
+  }
+  // Welke volgorde klopt? Bij de juiste volgorde passen de beelden beter op elkaar (lagere kost).
+  function stereoScore(dl, dr, w, h) {
+    return computeDisparity(prepGray(dl, w, h), prepGray(dr, w, h), w, h, Math.round(w * 0.2), 3).cost;
+  }
   // rgba-data van links en rechts (zelfde afmetingen) -> genormaliseerde diepte 0 (ver) .. 1 (dichtbij)
-  function stereoDepth(dl, dr, w, h) {
-    const N = w * h, tmp = new Float32Array(N), mean = new Float32Array(N);
-    const prep = d => {
-      const g = new Float32Array(N);
-      for (let i = 0; i < N; i++) g[i] = (0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]) / 255;
-      boxBlur(g, mean, tmp, w, h, 6);
-      for (let i = 0; i < N; i++) g[i] -= mean[i];   // belichtingsverschil tussen de foto's wegfilteren
-      return g;
-    };
-    const gl = prep(dl), gr = prep(dr);
-    const maxD = Math.round(w * 0.2);
-    let disp = computeDisparity(gl, gr, w, h, maxD, 4);
+  function stereoDepth(dl, dr, w, h, maxFrac) {
+    const N = w * h, tmp = new Float32Array(N);
+    const maxD = Math.max(4, Math.round(w * (maxFrac || 0.2)));
+    let disp = computeDisparity(prepGray(dl, w, h), prepGray(dr, w, h), w, h, maxD, 4).disp;
     disp = median3(median3(disp, w, h), w, h);
     const sm = new Float32Array(N);
     boxBlur(disp, sm, tmp, w, h, 2);
@@ -960,7 +980,7 @@
   });
 
   // ---------- instellingen-venster ----------
-  const APP_VERSION = "1.3.0";
+  const APP_VERSION = "1.4.0";
   const scrim = $("scrim");
   function syncUi() {
     $("sw").value = settings.sw; $("swv").textContent = settings.sw + " cm";
@@ -1058,32 +1078,47 @@
     for (let i = 0; i < w * h; i++) { const v = Math.round(nd[i] * 255); im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = v; im.data[i * 4 + 3] = 255; }
     x.putImageData(im, 0, 0);
   }
+  // Gemeenschappelijke verwerking: twee beelden (bitmap of canvas) -> dieptekaart + 3D
+  async function processStereo(bl, br, opts) {
+    const aspect = bl.width / bl.height;
+    const w = opts.w, h = Math.max(8, Math.round(w / aspect));
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const cx = c.getContext("2d", { willReadFrequently: true });
+    cx.drawImage(bl, 0, 0, w, h); let dl = cx.getImageData(0, 0, w, h).data;
+    cx.drawImage(br, 0, 0, w, h); let dr = cx.getImageData(0, 0, w, h).data;
+    let texSrc = bl, note = "";
+    // volgorde automatisch controleren (op klein formaat, snel)
+    stInfo("Volgorde controleren…"); await tick();
+    const sw2 = 96, sh2 = Math.max(8, Math.round(sw2 / aspect));
+    const sc = document.createElement("canvas"); sc.width = sw2; sc.height = sh2;
+    const sx = sc.getContext("2d", { willReadFrequently: true });
+    sx.drawImage(bl, 0, 0, sw2, sh2); const sl = sx.getImageData(0, 0, sw2, sh2).data;
+    sx.drawImage(br, 0, 0, sw2, sh2); const sr = sx.getImageData(0, 0, sw2, sh2).data;
+    const okScore = stereoScore(sl, sr, sw2, sh2), swScore = stereoScore(sr, sl, sw2, sh2);
+    let swap = swScore < okScore * 0.9;
+    if (swap) note = " · volgorde automatisch gewisseld";
+    if (swapLR) { swap = !swap; note += " · handmatig gewisseld"; }
+    if (swap) { [dl, dr] = [dr, dl]; texSrc = br; }
+    stInfo("Dieptekaart berekenen…"); await tick();
+    const nd = stereoDepth(dl, dr, w, h, opts.maxFrac);
+    const tw = Math.min(1024, texSrc.width), th = Math.round(tw / aspect);
+    const tc = document.createElement("canvas"); tc.width = tw; tc.height = th;
+    tc.getContext("2d").drawImage(texSrc, 0, 0, tw, th);
+    const tex = new THREE.CanvasTexture(tc);
+    tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+    if (stereo && stereo.tex) stereo.tex.dispose();
+    stereo = { cols: w, rows: h, nd, tex, aspect, geo: null };
+    if (bl.close) bl.close(); if (br.close) br.close();
+    drawDepthPreview(nd, w, h);
+    stInfo("3D klaar ✓ (wit = dichtbij, zwart = ver)" + note);
+    setScene("stereo"); closeSheet();
+  }
   async function makeStereo() {
     $("bStereo").disabled = true;
     try {
       stInfo("Foto's laden…"); await tick();
-      let A = sfiles.L, B = sfiles.R;
-      if (swapLR) [A, B] = [B, A];
-      const [bl, br] = await Promise.all([loadBitmap(A), loadBitmap(B)]);
-      const aspect = bl.width / bl.height;
-      const w = 240, h = Math.max(8, Math.round(w / aspect));
-      const c = document.createElement("canvas"); c.width = w; c.height = h;
-      const cx = c.getContext("2d", { willReadFrequently: true });
-      cx.drawImage(bl, 0, 0, w, h); const dl = cx.getImageData(0, 0, w, h).data;
-      cx.drawImage(br, 0, 0, w, h); const dr = cx.getImageData(0, 0, w, h).data;
-      stInfo("Dieptekaart berekenen…"); await tick();
-      const nd = stereoDepth(dl, dr, w, h);
-      const tw = Math.min(1024, bl.width), th = Math.round(tw / aspect);
-      const tc = document.createElement("canvas"); tc.width = tw; tc.height = th;
-      tc.getContext("2d").drawImage(bl, 0, 0, tw, th);
-      const tex = new THREE.CanvasTexture(tc);
-      tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
-      if (stereo && stereo.tex) stereo.tex.dispose();
-      stereo = { cols: w, rows: h, nd, tex, aspect, geo: null };
-      if (bl.close) bl.close(); if (br.close) br.close();
-      drawDepthPreview(nd, w, h);
-      stInfo("3D klaar ✓ (wit = dichtbij, zwart = ver)");
-      setScene("stereo"); closeSheet();
+      const [bl, br] = await Promise.all([loadBitmap(sfiles.L), loadBitmap(sfiles.R)]);
+      await processStereo(bl, br, { w: 240, maxFrac: 0.2 });
     } catch (e) {
       console.error(e);
       stInfo("Mislukt: " + (e.message || e));
@@ -1091,6 +1126,46 @@
       $("bStereo").disabled = !(sfiles.L && sfiles.R);
     }
   }
+
+  // ---- ruimtelijke foto (HEIC met links + rechts) ----
+  let heifLib = null;
+  async function getHeif() {
+    if (!heifLib) {
+      const mod = await import("https://cdn.jsdelivr.net/npm/libheif-js@1.19.8/libheif-wasm/libheif-bundle.mjs");
+      heifLib = (mod.default || mod)();
+    }
+    return heifLib;
+  }
+  async function heifToCanvas(img) {
+    const w = img.get_width(), h = img.get_height();
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const x = c.getContext("2d"), data = x.createImageData(w, h);
+    await new Promise((res, rej) => img.display(data, d => (d ? res() : rej(new Error("HEIC-beeld kon niet gedecodeerd worden")))));
+    x.putImageData(data, 0, 0);
+    return c;
+  }
+  async function makeSpatial(file) {
+    $("bStereo").disabled = true;
+    try {
+      stInfo("Decoder laden…"); await tick();
+      const lib = await getHeif();
+      stInfo("Ruimtelijke foto lezen…"); await tick();
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const imgs = new lib.HeifDecoder().decode(buf);
+      if (!imgs || !imgs.length) throw new Error("Geen beelden in dit bestand gevonden");
+      if (imgs.length < 2) throw new Error("Dit bestand bevat maar één beeld, geen ruimtelijke foto. Kies de foto via de app Bestanden, of gebruik twee losse foto's.");
+      stInfo(`Beelden decoderen (${imgs.length} gevonden)…`); await tick();
+      const cl = await heifToCanvas(imgs[0]);
+      const cr = await heifToCanvas(imgs[1]);
+      await processStereo(cl, cr, { w: 320, maxFrac: 0.12 });
+    } catch (e) {
+      console.error(e);
+      stInfo("Mislukt: " + (e.message || e));
+    } finally {
+      $("bStereo").disabled = !(sfiles.L && sfiles.R);
+    }
+  }
+  $("fS").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) makeSpatial(f); };
   $("bStereo").onclick = makeStereo;
 
   // ---------- render-lus ----------
