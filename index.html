@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#07090e">
 <title>Diepte-venster</title>
-<meta name="app-version" content="1.4.1">
+<meta name="app-version" content="1.4.2">
 <style>
   :root{--bg:#07090e;--fg:#e8ecf4;--dim:#8d96aa;--accent:#6ee7ff;--card:rgba(14,18,28,.86)}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -237,6 +237,30 @@
     }
     return out;
   }
+  // Gladstrijken van de diepte langs kleurranden: vlakke stukken (kastjes, muren) worden rustig,
+  // randen van voorwerpen blijven scherp omdat ze de kleurrand volgen.
+  function bilateralDepth(d, rgba, w, h, rad, sigC, iters) {
+    let src = d, dst = new Float32Array(d.length);
+    const inv = 1 / (2 * sigC * sigC), sp = 1 / (2 * rad * rad * 0.6);
+    for (let it = 0; it < iters; it++) {
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const i = y * w + x, r0 = rgba[i * 4], g0 = rgba[i * 4 + 1], b0 = rgba[i * 4 + 2];
+        let sum = 0, ws = 0;
+        for (let dy = -rad; dy <= rad; dy += 2) {
+          const yy = Math.min(h - 1, Math.max(0, y + dy));
+          for (let dx = -rad; dx <= rad; dx += 2) {
+            const xx = Math.min(w - 1, Math.max(0, x + dx)), j = yy * w + xx;
+            const dr = r0 - rgba[j * 4], dg = g0 - rgba[j * 4 + 1], db = b0 - rgba[j * 4 + 2];
+            const wt = Math.exp(-(dr * dr + dg * dg + db * db) * inv - (dx * dx + dy * dy) * sp);
+            sum += src[j] * wt; ws += wt;
+          }
+        }
+        dst[i] = sum / ws;
+      }
+      const t = src; src = dst; dst = (t === d) ? new Float32Array(d.length) : t;
+    }
+    return src;
+  }
   function prepGray(d, w, h) {
     const N = w * h, tmp = new Float32Array(N), mean = new Float32Array(N), g = new Float32Array(N);
     for (let i = 0; i < N; i++) g[i] = (0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]) / 255;
@@ -254,8 +278,9 @@
     const maxD = Math.max(4, Math.round(w * (maxFrac || 0.2)));
     let disp = computeDisparity(prepGray(dl, w, h), prepGray(dr, w, h), w, h, maxD, 4).disp;
     disp = median3(median3(disp, w, h), w, h);
+    disp = bilateralDepth(disp, dl, w, h, 6, 22, 2);
     const sm = new Float32Array(N);
-    boxBlur(disp, sm, tmp, w, h, 2);
+    boxBlur(disp, sm, tmp, w, h, 1);
     const sorted = Float32Array.from(sm).sort();
     const lo = sorted[Math.floor(N * 0.03)], hi = sorted[Math.floor(N * 0.97)];
     const span = Math.max(hi - lo, 1e-3), nd = new Float32Array(N);
@@ -521,6 +546,10 @@
     const imgW = 1.15 * Math.max(1, SH * aspect), imgH = imgW / aspect;
     const relief = settings.depth, refEz = Math.max((small ? 30 : 55) / settings.sw, 0.8);
     const pos = geo.attributes.position;
+    if (stereo.back) {          // vlak net achter het verste punt, zodat er nooit zwart doorschemert
+      const zb = -0.8 * relief - 0.01, sb = (refEz - zb) / refEz;
+      stereo.back.position.z = zb; stereo.back.scale.set(imgW * sb, imgH * sb, 1);
+    }
     for (let j = 0; j < rows; j++) {
       for (let i = 0; i < cols; i++) {
         const k = j * cols + i;
@@ -545,11 +574,13 @@
     for (let j = 0; j < rows - 1; j++) for (let i = 0; i < cols - 1; i++) {
       const a = j * cols + i, b = a + 1, c = a + cols, d = c + 1;
       const mn = Math.min(nd[a], nd[b], nd[c], nd[d]), mx = Math.max(nd[a], nd[b], nd[c], nd[d]);
-      if (mx - mn > 0.3) continue;       // geen rekkende driehoeken over diepte-sprongen
+      if (mx - mn > 0.5) continue;       // alleen echte sprongen weglaten; het achtergrondvlak vult de opening
       idx.push(a, c, b, b, c, d);
     }
     geo.setIndex(idx);
     stereo.geo = geo;
+    stereo.back = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }));
+    g.add(stereo.back);
     stereoPositions();
     g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide })));
   }
@@ -991,7 +1022,7 @@
   });
 
   // ---------- instellingen-venster ----------
-  const APP_VERSION = "1.4.1";
+  const APP_VERSION = "1.4.2";
   const scrim = $("scrim");
   function syncUi() {
     $("sw").value = settings.sw; $("swv").textContent = settings.sw + " cm";
