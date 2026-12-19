@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#07090e">
 <title>Diepte-venster</title>
-<meta name="app-version" content="1.2.1">
+<meta name="app-version" content="1.2.2">
 <style>
   :root{--bg:#07090e;--fg:#e8ecf4;--dim:#8d96aa;--accent:#6ee7ff;--card:rgba(14,18,28,.86)}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -95,7 +95,10 @@
     </section>
     <section>
       <h3>Tracking</h3>
-      <div class="row" style="margin-top:0"><button class="btn" id="bMode">Muis-modus</button></div>
+      <label>Diepte meebewegen <b id="zfv"></b></label>
+      <input type="range" id="zf" min="0" max="1" step="0.05">
+      <small>Laag = rustig beeld, vooral links-rechts. Hoog = ook inzoomen als je dichterbij komt.</small>
+      <div class="row"><button class="btn" id="bMode">Muis-modus</button></div>
       <small>Wissel tussen hoofdtracking met de camera en bediening met muis of vinger.</small>
     </section>
     <section>
@@ -138,7 +141,7 @@
 
   // ---------- instellingen ----------
   const small = matchMedia("(pointer:coarse)").matches && Math.min(innerWidth, innerHeight) < 700;
-  const settings = { sw: small ? 6.5 : 30, gain: 1, scene: "kamer", depth: 0.6 };
+  const settings = { sw: small ? 6.5 : 30, gain: 1, scene: "kamer", depth: 0.6, zfollow: 0.2 };
   try { Object.assign(settings, JSON.parse(localStorage.getItem("diepte-venster") || "{}")); } catch (e) {}
   const save = () => { try { localStorage.setItem("diepte-venster", JSON.stringify(settings)); } catch (e) {} };
 
@@ -580,7 +583,8 @@
       return this.x;
     }
   }
-  const fx = new OneEuro(1.2, 0.08), fy = new OneEuro(1.2, 0.08), fz = new OneEuro(0.8, 0.03);
+  const fx = new OneEuro(1.2, 0.08), fy = new OneEuro(1.2, 0.08), fz = new OneEuro(0.4, 0.005);
+  let zBase = null, lastZt = 0;
 
   let mode = "idle";       // idle | cam | mouse
   let detector = null, lastVT = -1, lastSeen = 0;
@@ -594,12 +598,20 @@
     const ipdPx = Math.hypot((a.x - b.x) * vw, (a.y - b.y) * vh);
     if (ipdPx < 4) return false;
     const f = (vw / 2) / Math.tan(HFOV / 2);
-    const z = clamp((IPD_CM * f) / ipdPx, 12, 160);
-    const shCm = settings.sw * SH;
+    const zRaw = clamp((IPD_CM * f) / ipdPx, 12, 160);
+    // Afstand stabiliseren: een trage basislijn volgt je gemiddelde afstand,
+    // kleine in/uit-schommelingen worden genegeerd en de rest wordt sterk gedempt.
+    if (zBase === null) { zBase = zRaw; lastZt = now; }
+    const dtz = Math.min(0.2, Math.max(0.001, (now - lastZt) / 1000)); lastZt = now;
+    zBase += (zRaw - zBase) * (1 - Math.exp(-dtz / 3));
+    let dev = zRaw - zBase;
+    const dead = 3;                                   // cm dode zone
+    dev = Math.abs(dev) < dead ? 0 : dev - Math.sign(dev) * dead;
+    const z = fz.f(zBase + dev * settings.zfollow, now);
     // selfiebeeld is gespiegeld: beweeg je naar rechts, dan staat je hoofd links in het ruwe beeld
     const x = (-(cx - vw / 2) / f) * z * settings.gain;
-    const y = (-(cy - vh / 2) / f) * z * settings.gain + shCm / 2;  // camera zit boven het scherm
-    target.x = fx.f(x, now); target.y = fy.f(y, now); target.z = fz.f(z, now);
+    const y = (-(cy - vh / 2) / f) * z * settings.gain + settings.sw * SH / 2;  // camera zit boven het scherm
+    target.x = fx.f(x, now); target.y = fy.f(y, now); target.z = z;
     return true;
   }
 
@@ -672,11 +684,12 @@
   });
 
   // ---------- instellingen-venster ----------
-  const APP_VERSION = "1.2.1";
+  const APP_VERSION = "1.2.2";
   const scrim = $("scrim");
   function syncUi() {
     $("sw").value = settings.sw; $("swv").textContent = settings.sw + " cm";
     $("depth").value = settings.depth; $("dpv").textContent = Number(settings.depth).toFixed(2);
+    $("zf").value = settings.zfollow; $("zfv").textContent = Math.round(settings.zfollow * 100) + "%";
     $("gain").value = settings.gain; $("gv").textContent = "×" + Number(settings.gain).toFixed(2);
   }
   syncUi();
@@ -688,6 +701,7 @@
   scrim.addEventListener("pointerdown", e => { if (e.target === scrim) closeSheet(); });
   addEventListener("keydown", e => { if (e.key === "Escape") closeSheet(); });
   $("sw").oninput = e => { settings.sw = parseFloat(e.target.value); syncUi(); save(); if (sceneId === "stereo") stereoPositions(); };
+  $("zf").oninput = e => { settings.zfollow = parseFloat(e.target.value); syncUi(); save(); };
   $("gain").oninput = e => { settings.gain = parseFloat(e.target.value); syncUi(); save(); };
 
   // Zoek naar updates: haalt de nieuwste index vers op, wist caches en laadt de site opnieuw in
@@ -823,6 +837,7 @@
         setStatus(`Gezicht gevolgd · ${Math.round(target.z)} cm`, "ok");
       } else if (now - lastSeen > 600) {
         setStatus("Geen gezicht gezien: kijk naar het scherm", "bad");
+        if (now - lastSeen > 2000) zBase = null;
       }
     }
 
