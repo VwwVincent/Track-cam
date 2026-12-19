@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#07090e">
 <title>Diepte-venster</title>
-<meta name="app-version" content="1.4.0">
+<meta name="app-version" content="1.4.1">
 <style>
   :root{--bg:#07090e;--fg:#e8ecf4;--dim:#8d96aa;--accent:#6ee7ff;--card:rgba(14,18,28,.86)}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -37,6 +37,15 @@
   #sheet .ver span:last-child{color:var(--dim)}
   #umsg{min-height:1.3em;margin-top:8px;font-size:13px;color:var(--accent)}
   #sheet .more{margin:6px 0 0;font-size:12px;color:var(--dim);text-align:center}
+  #busy{position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;padding:24px;background:rgba(3,5,9,.78);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+  #busy .box{max-width:380px;width:100%;background:rgba(16,20,31,.97);border:1px solid rgba(255,255,255,.12);border-radius:20px;padding:22px;text-align:center}
+  #busy .spin{width:34px;height:34px;margin:0 auto 14px;border-radius:50%;border:3px solid rgba(255,255,255,.15);border-top-color:var(--accent);animation:sp 0.9s linear infinite}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  #busy.fail .spin{display:none}
+  #busy #bclose{display:none;margin-top:16px}
+  #busy.fail #bclose{display:inline-block}
+  #busy.fail #btxt{color:#fdba74}
+  #btxt{font-size:15px;line-height:1.5;word-break:break-word}
   #scenes .wide{grid-column:1/-1}
   #scenes{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
   button.btn.sel,label.btn.sel{border-color:var(--accent);color:var(--accent);background:rgba(110,231,255,.12)}
@@ -133,6 +142,8 @@
     <p class="more">Meer instellingen volgen later.</p>
   </div>
 </div>
+
+<div id="busy"><div class="box"><div class="spin"></div><div id="btxt"></div><button class="btn" id="bclose">Sluiten</button></div></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
@@ -980,7 +991,7 @@
   });
 
   // ---------- instellingen-venster ----------
-  const APP_VERSION = "1.4.0";
+  const APP_VERSION = "1.4.1";
   const scrim = $("scrim");
   function syncUi() {
     $("sw").value = settings.sw; $("swv").textContent = settings.sw + " cm";
@@ -1054,7 +1065,15 @@
   const sfiles = { L: null, R: null };
   let swapLR = false;
   const tick = () => new Promise(r => setTimeout(r, 30));
+  const busyEl = $("busy");
+  function busyOpen() { busyEl.classList.remove("fail"); busyEl.style.display = "flex"; $("btxt").textContent = "Bezig…"; }
+  function busyFail(msg) { busyEl.classList.add("fail"); busyEl.style.display = "flex"; $("btxt").textContent = msg; }
+  function busyClose() { busyEl.style.display = "none"; }
+  $("bclose").onclick = busyClose;
+  addEventListener("error", e => { if (busyEl.style.display === "flex") busyFail("Onverwachte fout: " + (e.message || "onbekend")); });
+  addEventListener("unhandledrejection", e => { if (busyEl.style.display === "flex") busyFail("Onverwachte fout: " + ((e.reason && e.reason.message) || e.reason || "onbekend")); });
   function stInfo(msg) {
+    if (msg) $("btxt").textContent = msg;
     $("stinfo").textContent = msg || `Links: ${sfiles.L ? "✓ " + sfiles.L.name.slice(0, 18) : "–"} · Rechts: ${sfiles.R ? "✓ " + sfiles.R.name.slice(0, 18) : "–"}`;
     $("bStereo").disabled = !(sfiles.L && sfiles.R);
     $("lL").classList.toggle("done", !!sfiles.L); $("lR").classList.toggle("done", !!sfiles.R);
@@ -1111,17 +1130,17 @@
     if (bl.close) bl.close(); if (br.close) br.close();
     drawDepthPreview(nd, w, h);
     stInfo("3D klaar ✓ (wit = dichtbij, zwart = ver)" + note);
-    setScene("stereo"); closeSheet();
+    busyClose(); setScene("stereo"); closeSheet();
   }
   async function makeStereo() {
-    $("bStereo").disabled = true;
+    closeSheet(); busyOpen(); $("bStereo").disabled = true;
     try {
       stInfo("Foto's laden…"); await tick();
       const [bl, br] = await Promise.all([loadBitmap(sfiles.L), loadBitmap(sfiles.R)]);
       await processStereo(bl, br, { w: 240, maxFrac: 0.2 });
     } catch (e) {
       console.error(e);
-      stInfo("Mislukt: " + (e.message || e));
+      busyFail("Mislukt: " + (e.message || e)); stInfo("Mislukt: " + (e.message || e));
     } finally {
       $("bStereo").disabled = !(sfiles.L && sfiles.R);
     }
@@ -1136,36 +1155,84 @@
     }
     return heifLib;
   }
-  async function heifToCanvas(img) {
+  async function heifToCanvas(img, maxW) {
     const w = img.get_width(), h = img.get_height();
     const c = document.createElement("canvas"); c.width = w; c.height = h;
     const x = c.getContext("2d"), data = x.createImageData(w, h);
-    await new Promise((res, rej) => img.display(data, d => (d ? res() : rej(new Error("HEIC-beeld kon niet gedecodeerd worden")))));
+    await new Promise((res, rej) => img.display(data, d => (d ? res() : rej(new Error("Een HEIC-beeld kon niet gedecodeerd worden")))));
     x.putImageData(data, 0, 0);
-    return c;
+    try { if (typeof img.free === "function") img.free(); } catch (e) {}
+    if (w <= maxW) return c;
+    const c2 = document.createElement("canvas"); c2.width = maxW; c2.height = Math.round((h * maxW) / w);
+    c2.getContext("2d").drawImage(c, 0, 0, c2.width, c2.height);
+    c.width = c.height = 1;          // geheugen vrijgeven
+    return c2;
+  }
+  function sniff(b) {
+    if (b[0] === 0xff && b[1] === 0xd8) return "jpeg";
+    if (b[0] === 0x89 && b[1] === 0x50) return "png";
+    if (b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) return "heif:" + String.fromCharCode(b[8], b[9], b[10], b[11]);
+    return "onbekend";
+  }
+  // Leest de lijst met item-types uit het bestand, voor de diagnose
+  function heifItems(buf) {
+    try {
+      const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      const typ = o => String.fromCharCode(buf[o], buf[o + 1], buf[o + 2], buf[o + 3]);
+      const find = (start, end, name) => {
+        let o = start;
+        while (o + 8 <= end) {
+          let size = dv.getUint32(o), hdr = 8; const t = typ(o + 4);
+          if (size === 1) { size = Number(dv.getBigUint64(o + 8)); hdr = 16; }
+          if (size === 0) size = end - o;
+          if (t === name) return [o + hdr, o + size];
+          if (size < 8) break; o += size;
+        }
+        return null;
+      };
+      const meta = find(0, buf.length, "meta"); if (!meta) return "";
+      const iinf = find(meta[0] + 4, meta[1], "iinf"); if (!iinf) return "";
+      let o = iinf[0]; const ver = buf[o]; o += 4;
+      const count = ver === 0 ? dv.getUint16(o) : dv.getUint32(o); o += ver === 0 ? 2 : 4;
+      const counts = {};
+      for (let i = 0; i < count && o + 8 < iinf[1]; i++) {
+        const size = dv.getUint32(o), v = buf[o + 8]; let t = "?";
+        if (v >= 2) t = typ(o + 12 + (v === 2 ? 4 : 6));
+        counts[t] = (counts[t] || 0) + 1; if (size < 8) break; o += size;
+      }
+      return Object.entries(counts).map(([k, n]) => k + "×" + n).join(", ");
+    } catch (e) { return ""; }
   }
   async function makeSpatial(file) {
-    $("bStereo").disabled = true;
+    closeSheet(); busyOpen(); $("bStereo").disabled = true;
     try {
-      stInfo("Decoder laden…"); await tick();
-      const lib = await getHeif();
-      stInfo("Ruimtelijke foto lezen…"); await tick();
+      stInfo("Foto lezen…"); await tick();
       const buf = new Uint8Array(await file.arrayBuffer());
+      const kind = sniff(buf), mb = (buf.length / 1048576).toFixed(1);
+      if (kind === "jpeg" || kind === "png")
+        throw new Error(`iOS heeft deze foto omgezet naar een gewone ${kind === "jpeg" ? "JPEG" : "PNG"} (${mb} MB), daardoor is het tweede beeld weg. Bewaar de ruimtelijke foto eerst in de app Bestanden en kies hem vandaar.`);
+      stInfo(`Decoder laden… (foto ${mb} MB, eerste keer even wachten)`); await tick();
+      const lib = await getHeif();
+      stInfo("Beelden zoeken…"); await tick();
       const imgs = new lib.HeifDecoder().decode(buf);
-      if (!imgs || !imgs.length) throw new Error("Geen beelden in dit bestand gevonden");
-      if (imgs.length < 2) throw new Error("Dit bestand bevat maar één beeld, geen ruimtelijke foto. Kies de foto via de app Bestanden, of gebruik twee losse foto's.");
-      stInfo(`Beelden decoderen (${imgs.length} gevonden)…`); await tick();
-      const cl = await heifToCanvas(imgs[0]);
-      const cr = await heifToCanvas(imgs[1]);
+      const items = heifItems(buf);
+      if (!imgs || imgs.length < 2)
+        throw new Error(`Slechts ${imgs ? imgs.length : 0} beeld gevonden (${kind}, ${mb} MB${items ? ", items: " + items : ""}). Dit lijkt geen ruimtelijke foto, of het tweede beeld ontbreekt. Probeer de foto via de app Bestanden.`);
+      stInfo(`Linkerbeeld decoderen… (${imgs[0].get_width()}×${imgs[0].get_height()})`); await tick();
+      const cl = await heifToCanvas(imgs[0], 1280);
+      stInfo("Rechterbeeld decoderen…"); await tick();
+      const cr = await heifToCanvas(imgs[1], 1280);
       await processStereo(cl, cr, { w: 320, maxFrac: 0.12 });
     } catch (e) {
       console.error(e);
-      stInfo("Mislukt: " + (e.message || e));
+      busyFail("Mislukt: " + (e.message || e)); stInfo("Mislukt: " + (e.message || e));
     } finally {
       $("bStereo").disabled = !(sfiles.L && sfiles.R);
     }
   }
-  $("fS").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) makeSpatial(f); };
+  const onSpatialPick = e => { const f = e.target.files && e.target.files[0]; if (!f) return; e.target.value = ""; makeSpatial(f); };
+  $("fS").addEventListener("change", onSpatialPick);
+  $("fS").addEventListener("input", onSpatialPick);
   $("bStereo").onclick = makeStereo;
 
   // ---------- render-lus ----------
