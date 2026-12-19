@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#07090e">
+<title>Diepte-venster</title>
+<style>
+  :root{--bg:#07090e;--fg:#e8ecf4;--dim:#8d96aa;--accent:#6ee7ff;--card:rgba(14,18,28,.86)}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;touch-action:none;overscroll-behavior:none}
+  #gl{position:fixed;inset:0;width:100%;height:100%;display:block}
+  #cam{position:fixed;right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));width:112px;height:84px;object-fit:cover;border-radius:10px;border:1px solid rgba(255,255,255,.25);transform:scaleX(-1);opacity:0;pointer-events:none;background:#000}
+  #cam.show{opacity:.9}
+  #status{position:fixed;left:max(12px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));padding:6px 12px;border-radius:99px;background:var(--card);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);font-size:13px;color:var(--dim);display:none}
+  #status i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#555;margin-right:7px}
+  #status.ok i{background:#4ade80}#status.ok{color:var(--fg)}
+  #status.bad i{background:#fb923c}
+  #gear{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));width:44px;height:44px;border-radius:50%;border:0;background:var(--card);color:var(--fg);font-size:20px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:none;cursor:pointer}
+  #panel{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:calc(max(12px,env(safe-area-inset-bottom)) + 54px);width:min(320px,calc(100vw - 24px));padding:16px;border-radius:16px;background:var(--card);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);display:none}
+  #panel.open{display:block}
+  #panel label{display:block;font-size:13px;color:var(--dim);margin:12px 0 4px}
+  #panel label:first-child{margin-top:0}
+  #panel label b{color:var(--fg);font-weight:600;float:right}
+  #panel input[type=range]{width:100%;accent-color:var(--accent)}
+  #panel .row{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+  #panel small{display:block;color:var(--dim);margin-top:4px;font-size:12px}
+  button.btn{appearance:none;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.07);color:var(--fg);padding:8px 12px;border-radius:10px;font:inherit;font-size:13px;cursor:pointer}
+  button.btn:active{background:rgba(255,255,255,.16)}
+  #intro{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(ellipse at center,rgba(7,9,14,.55),rgba(7,9,14,.92))}
+  #intro .card{max-width:440px;text-align:center}
+  #intro h1{margin:0 0 8px;font-size:30px;letter-spacing:-.02em}
+  #intro p{color:var(--dim);margin:0 0 20px}
+  #intro .go{appearance:none;border:0;background:var(--accent);color:#04202a;font:inherit;font-weight:700;padding:14px 28px;border-radius:14px;font-size:17px;cursor:pointer}
+  #intro .alt{display:block;margin:14px auto 0;background:none;border:0;color:var(--dim);font:inherit;text-decoration:underline;cursor:pointer}
+  #err{color:#fdba74;margin-top:14px;font-size:13px;min-height:1em}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<video id="cam" playsinline muted autoplay></video>
+<div id="status"><i></i><span id="stxt">Camera starten…</span></div>
+
+<div id="intro">
+  <div class="card">
+    <h1>Diepte-venster</h1>
+    <p>Je scherm wordt een raam op een 3D-ruimte. De selfiecamera volgt je hoofd, en het perspectief past zich aan terwijl je beweegt: kijk naar links, rechts, dichterbij of verder weg.</p>
+    <button class="go" id="start">Start met camera</button>
+    <button class="alt" id="mouse">Eerst proberen met muis / vinger</button>
+    <div id="err"></div>
+  </div>
+</div>
+
+<button id="gear" aria-label="Instellingen">⚙</button>
+<div id="panel">
+  <label>Schermbreedte <b id="swv"></b></label>
+  <input type="range" id="sw" min="5" max="80" step="0.5">
+  <small>Meet de breedte van je scherm (cm). Dan klopt de diepte het best.</small>
+  <label>Effectsterkte <b id="gv"></b></label>
+  <input type="range" id="gain" min="0.4" max="2.5" step="0.05">
+  <div class="row">
+    <button class="btn" id="bPrev">Camerabeeld</button>
+    <button class="btn" id="bMode">Muis-modus</button>
+    <button class="btn" id="bFs">Volledig scherm</button>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(() => {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const MP_VERSION = "0.10.14";
+  const MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}`;
+  const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
+  const HFOV = 65 * Math.PI / 180;   // geschatte horizontale beeldhoek van de selfiecamera
+  const IPD_CM = 6.3;                // gemiddelde afstand tussen de ogen
+
+  // ---------- instellingen ----------
+  const small = matchMedia("(pointer:coarse)").matches && Math.min(innerWidth, innerHeight) < 700;
+  const settings = { sw: small ? 6.5 : 30, gain: 1 };
+  try { Object.assign(settings, JSON.parse(localStorage.getItem("diepte-venster") || "{}")); } catch (e) {}
+  const save = () => { try { localStorage.setItem("diepte-venster", JSON.stringify(settings)); } catch (e) {} };
+
+  // ---------- three.js ----------
+  const canvas = $("gl");
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x07090e);
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.02, 40);
+
+  scene.add(new THREE.AmbientLight(0x8890a8, 0.7));
+  const key = new THREE.PointLight(0xffffff, 1.1, 0, 1.2);
+  key.position.set(0, 0.1, -0.4);
+  scene.add(key);
+  const rim = new THREE.PointLight(0x6ee7ff, 0.6, 0, 1.5);
+  rim.position.set(-0.4, 0.3, 0.3);
+  scene.add(rim);
+
+  const DEPTH = 1.6;          // diepte van de ruimte, in schermbreedtes
+  let SH = innerHeight / innerWidth; // schermhoogte in schermbreedtes
+  let room = null;
+  const spinners = [];
+
+  function segs(points, color, opacity = 1) {
+    const g = new THREE.BufferGeometry().setFromPoints(points);
+    return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity }));
+  }
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+
+  function buildRoom() {
+    if (room) {
+      scene.remove(room);
+      room.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+    }
+    spinners.length = 0;
+    room = new THREE.Group();
+    const W = 1, H = SH, D = DEPTH, hx = W / 2, hy = H / 2;
+
+    // wanden
+    const wallMat = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95, metalness: 0, side: THREE.DoubleSide });
+    const plane = (w, h, c, pos, rot) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), wallMat(c));
+      m.position.copy(pos); m.rotation.set(rot[0], rot[1], rot[2]); room.add(m);
+    };
+    plane(W, D, 0x151b2b, V(0, -hy, -D / 2), [-Math.PI / 2, 0, 0]);     // vloer
+    plane(W, D, 0x10141f, V(0, hy, -D / 2), [Math.PI / 2, 0, 0]);       // plafond
+    plane(D, H, 0x121828, V(-hx, 0, -D / 2), [0, Math.PI / 2, 0]);      // links
+    plane(D, H, 0x121828, V(hx, 0, -D / 2), [0, -Math.PI / 2, 0]);      // rechts
+    plane(W, H, 0x182036, V(0, 0, -D), [0, 0, 0]);                       // achterwand
+
+    // lijnen in de diepte (tunnelgevoel)
+    const nx = 8, ny = Math.max(2, Math.round(H / (W / nx)));
+    const depthLines = [];
+    for (let i = 0; i <= nx; i++) {
+      const x = -hx + (i * W) / nx;
+      depthLines.push(V(x, -hy, 0), V(x, -hy, -D), V(x, hy, 0), V(x, hy, -D));
+    }
+    for (let j = 1; j < ny; j++) {
+      const y = -hy + (j * H) / ny;
+      depthLines.push(V(-hx, y, 0), V(-hx, y, -D), V(hx, y, 0), V(hx, y, -D));
+    }
+    room.add(segs(depthLines, 0x3b5a8a, 0.55));
+
+    // raamwerk op vaste dieptes
+    const frames = [], accent = [];
+    const nz = 8;
+    for (let k = 1; k <= nz; k++) {
+      const z = -(k * D) / nz;
+      const f = [V(-hx, -hy, z), V(hx, -hy, z), V(hx, -hy, z), V(hx, hy, z), V(hx, hy, z), V(-hx, hy, z), V(-hx, hy, z), V(-hx, -hy, z)];
+      (k % 2 ? frames : accent).push(...f);
+    }
+    room.add(segs(frames, 0x4a6fa5, 0.5));
+    room.add(segs(accent, 0x6ee7ff, 0.75));
+    // rasterlijnen op de achterwand
+    const back = [];
+    for (let i = 1; i < nx; i++) { const x = -hx + (i * W) / nx; back.push(V(x, -hy, -D), V(x, hy, -D)); }
+    for (let j = 1; j < ny; j++) { const y = -hy + (j * H) / ny; back.push(V(-hx, y, -D), V(hx, y, -D)); }
+    room.add(segs(back, 0x2c4166, 0.6));
+
+    // objecten
+    const std = (c, r = 0.45, m = 0.1) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
+    const add = (mesh, x, y, z, spin = 0.4) => { mesh.position.set(x, y, z); room.add(mesh); mesh.userData.spin = spin; spinners.push(mesh); return mesh; };
+
+    add(new THREE.Mesh(new THREE.TorusKnotGeometry(0.11, 0.035, 120, 16), std(0xff5d8f, 0.3, 0.3)), 0, 0, -D * 0.62, 0.35);
+    add(new THREE.Mesh(new THREE.SphereGeometry(0.06, 32, 20), std(0x6ee7ff, 0.25, 0.2)), 0.2, -0.02 * H, 0.22, 0.2);   // steekt vóór het scherm uit
+    add(new THREE.Mesh(new THREE.OctahedronGeometry(0.05), std(0xfacc15, 0.35, 0.2)), -0.22, 0.12 * H, 0.1, 0.8);       // ook vóór het scherm
+    const cubeCols = [0x4ade80, 0xa78bfa, 0xfb923c, 0x60a5fa, 0xf472b6, 0x34d399];
+    const cubeSpots = [[-0.3, 0.22, -0.25], [0.28, -0.2, -0.45], [-0.25, -0.25, -0.75], [0.3, 0.2, -1.0], [-0.12, 0.3, -1.25], [0.12, -0.3, -1.4]];
+    cubeSpots.forEach((p, i) => {
+      const s = 0.06 + (i % 3) * 0.015;
+      add(new THREE.Mesh(new THREE.BoxGeometry(s, s, s), std(cubeCols[i])), p[0], p[1] * H, p[2], 0.5 + i * 0.1);
+    });
+    // zuilen op de vloer
+    [[-0.36, -0.2], [0.36, -0.55], [-0.36, -0.95], [0.36, -1.3]].forEach(([x, z], i) => {
+      const h = 0.18 + (i % 2) * 0.12;
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.07, h, 0.07), std(0x2a3550, 0.6, 0.3));
+      m.position.set(x, -hy + h / 2, z); room.add(m);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.012, 0.075), std(0x6ee7ff, 0.2, 0.1));
+      cap.position.set(x, -hy + h + 0.006, z); room.add(cap);
+    });
+    // stofdeeltjes: sterke parallax-hint
+    const N = 160, pos = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * W * 0.95;
+      pos[i * 3 + 1] = (Math.random() - 0.5) * H * 0.95;
+      pos[i * 3 + 2] = -Math.random() * D + 0.15;
+    }
+    const pg = new THREE.BufferGeometry();
+    pg.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    room.add(new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xffffff, size: 0.008, sizeAttenuation: true, transparent: true, opacity: 0.8 })));
+
+    scene.add(room);
+  }
+
+  function resize() {
+    const w = innerWidth, h = innerHeight;
+    renderer.setSize(w, h, false);
+    SH = h / w;
+    buildRoom();
+  }
+  addEventListener("resize", resize);
+  resize();
+
+  // ---------- hoofdpositie ----------
+  // Alle posities zijn in cm t.o.v. het midden van het scherm; x rechts, y omhoog, z naar de kijker.
+  const eye = { x: 0, y: 0, z: small ? 30 : 55 };     // weergegeven (gladgestreken)
+  const target = { x: 0, y: 0, z: eye.z };
+
+  function alpha(cut, dt) { const tau = 1 / (2 * Math.PI * cut); return 1 / (1 + tau / dt); }
+  class OneEuro {
+    constructor(minCut, beta) { this.mc = minCut; this.b = beta; this.x = null; this.dx = 0; this.t = 0; }
+    f(x, t) {
+      if (this.x === null) { this.x = x; this.t = t; return x; }
+      const dt = Math.max((t - this.t) / 1000, 1e-3); this.t = t;
+      this.dx += alpha(1, dt) * ((x - this.x) / dt - this.dx);
+      this.x += alpha(this.mc + this.b * Math.abs(this.dx), dt) * (x - this.x);
+      return this.x;
+    }
+  }
+  const fx = new OneEuro(1.2, 0.08), fy = new OneEuro(1.2, 0.08), fz = new OneEuro(0.8, 0.03);
+
+  let mode = "idle";       // idle | cam | mouse
+  let detector = null, lastVT = -1, lastSeen = 0;
+
+  function applyFace(det, now) {
+    const vw = cam.videoWidth, vh = cam.videoHeight;
+    const k = det.keypoints;
+    if (!k || k.length < 2 || !vw) return false;
+    const a = k[0], b = k[1];                       // beide ogen
+    const cx = ((a.x + b.x) / 2) * vw, cy = ((a.y + b.y) / 2) * vh;
+    const ipdPx = Math.hypot((a.x - b.x) * vw, (a.y - b.y) * vh);
+    if (ipdPx < 4) return false;
+    const f = (vw / 2) / Math.tan(HFOV / 2);
+    const z = clamp((IPD_CM * f) / ipdPx, 12, 160);
+    const shCm = settings.sw * SH;
+    // selfiebeeld is gespiegeld: beweeg je naar rechts, dan staat je hoofd links in het ruwe beeld
+    const x = (-(cx - vw / 2) / f) * z * settings.gain;
+    const y = (-(cy - vh / 2) / f) * z * settings.gain + shCm / 2;  // camera zit boven het scherm
+    target.x = fx.f(x, now); target.y = fy.f(y, now); target.z = fz.f(z, now);
+    return true;
+  }
+
+  // ---------- camera + gezichtsdetectie ----------
+  const cam = $("cam");
+  const statusEl = $("status"), stxt = $("stxt");
+  function setStatus(text, cls) {
+    statusEl.style.display = "block";
+    statusEl.className = cls || "";
+    stxt.textContent = text;
+  }
+
+  async function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
+      throw new Error("Camera is niet beschikbaar. Open deze pagina via https:// of localhost.");
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }, audio: false
+    });
+    cam.srcObject = stream;
+    await cam.play();
+  }
+
+  async function initDetector() {
+    setStatus("Gezichtsmodel laden…");
+    const mp = await import(`${MP_URL}/vision_bundle.mjs`);
+    const fileset = await mp.FilesetResolver.forVisionTasks(`${MP_URL}/wasm`);
+    const make = delegate => mp.FaceDetector.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: MODEL_URL, delegate },
+      runningMode: "VIDEO", minDetectionConfidence: 0.5
+    });
+    try { detector = await make("GPU"); } catch (e) { detector = await make("CPU"); }
+  }
+
+  function startMouse(reason) {
+    mode = "mouse";
+    $("bMode").textContent = "Camera-modus";
+    setStatus(reason || "Muis- of vingermodus", "ok");
+  }
+
+  async function startCam() {
+    $("err").textContent = "";
+    try {
+      await startCamera();
+      await initDetector();
+      mode = "cam";
+      $("bMode").textContent = "Muis-modus";
+      setStatus("Zoek je gezicht…");
+      $("intro").style.display = "none";
+      showUi();
+    } catch (e) {
+      console.error(e);
+      let msg = e && e.message ? e.message : String(e);
+      if (e && e.name === "NotAllowedError") msg = "Cameratoegang geweigerd. Sta de camera toe in je browser en probeer opnieuw.";
+      else if (e && e.name === "NotFoundError") msg = "Geen camera gevonden.";
+      $("err").textContent = msg;
+    }
+  }
+
+  function showUi() { $("gear").style.display = "block"; }
+
+  $("start").onclick = startCam;
+  $("mouse").onclick = () => { $("intro").style.display = "none"; showUi(); startMouse(); };
+
+  addEventListener("pointermove", e => {
+    if (mode !== "mouse") return;
+    const shCm = settings.sw * SH;
+    target.x = (e.clientX / innerWidth - 0.5) * settings.sw * settings.gain;
+    target.y = -(e.clientY / innerHeight - 0.5) * shCm * settings.gain;
+    target.z = settings.sw >= 20 ? 55 : 30;
+  });
+
+  // ---------- instellingen-paneel ----------
+  const panel = $("panel");
+  function syncUi() {
+    $("sw").value = settings.sw; $("swv").textContent = settings.sw + " cm";
+    $("gain").value = settings.gain; $("gv").textContent = "×" + Number(settings.gain).toFixed(2);
+  }
+  syncUi();
+  $("gear").onclick = () => panel.classList.toggle("open");
+  $("sw").oninput = e => { settings.sw = parseFloat(e.target.value); syncUi(); save(); };
+  $("gain").oninput = e => { settings.gain = parseFloat(e.target.value); syncUi(); save(); };
+  $("bPrev").onclick = () => cam.classList.toggle("show");
+  $("bMode").onclick = async () => {
+    if (mode === "cam") startMouse();
+    else if (detector) { mode = "cam"; $("bMode").textContent = "Muis-modus"; setStatus("Zoek je gezicht…"); }
+    else { panel.classList.remove("open"); $("intro").style.display = "flex"; }
+  };
+  const fsEl = document.documentElement;
+  const canFs = fsEl.requestFullscreen || fsEl.webkitRequestFullscreen;
+  if (!canFs) $("bFs").style.display = "none";
+  $("bFs").onclick = () => {
+    try {
+      if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      else (fsEl.requestFullscreen || fsEl.webkitRequestFullscreen).call(fsEl);
+    } catch (e) {}
+  };
+
+  // ---------- render-lus ----------
+  const clock = new THREE.Clock();
+  function frame() {
+    requestAnimationFrame(frame);
+    const now = performance.now();
+
+    if (mode === "cam" && detector && cam.readyState >= 2 && cam.currentTime !== lastVT) {
+      lastVT = cam.currentTime;
+      let det = null;
+      try {
+        const res = detector.detectForVideo(cam, now);
+        if (res.detections && res.detections.length) {
+          det = res.detections.reduce((p, c) => (c.boundingBox.width > p.boundingBox.width ? c : p));
+        }
+      } catch (e) { /* frame overslaan */ }
+      if (det && applyFace(det, now)) {
+        lastSeen = now;
+        setStatus(`Gezicht gevolgd · ${Math.round(target.z)} cm`, "ok");
+      } else if (now - lastSeen > 600) {
+        setStatus("Geen gezicht gezien: kijk naar het scherm", "bad");
+      }
+    }
+
+    // extra gladstrijken naar het doel
+    const k = 0.4;
+    eye.x += (target.x - eye.x) * k;
+    eye.y += (target.y - eye.y) * k;
+    eye.z += (target.z - eye.z) * k;
+
+    // off-axis projectie: het scherm is een raam, de ogen bepalen de piramide
+    const sw = settings.sw;
+    const ex = eye.x / sw, ey = eye.y / sw, ez = Math.max(eye.z / sw, 0.3);
+    const n = 0.02, far = 40;
+    const l = (-0.5 - ex) * n / ez, r = (0.5 - ex) * n / ez;
+    const b = (-SH / 2 - ey) * n / ez, t = (SH / 2 - ey) * n / ez;
+    camera.position.set(ex, ey, ez);
+    camera.rotation.set(0, 0, 0);
+    camera.updateMatrixWorld(true);
+    camera.projectionMatrix.makePerspective(l, r, t, b, n, far);
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+
+    const dt = clock.getDelta();
+    for (const m of spinners) { m.rotation.x += dt * m.userData.spin; m.rotation.y += dt * m.userData.spin * 1.3; }
+    renderer.render(scene, camera);
+  }
+  frame();
+})();
+</script>
+</body>
+</html>
