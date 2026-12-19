@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#07090e">
 <title>Diepte-venster</title>
-<meta name="app-version" content="1.2.2">
+<meta name="app-version" content="1.3.0">
 <style>
   :root{--bg:#07090e;--fg:#e8ecf4;--dim:#8d96aa;--accent:#6ee7ff;--card:rgba(14,18,28,.86)}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -37,6 +37,7 @@
   #sheet .ver span:last-child{color:var(--dim)}
   #umsg{min-height:1.3em;margin-top:8px;font-size:13px;color:var(--accent)}
   #sheet .more{margin:6px 0 0;font-size:12px;color:var(--dim);text-align:center}
+  #scenes .wide{grid-column:1/-1}
   #scenes{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
   button.btn.sel,label.btn.sel{border-color:var(--accent);color:var(--accent);background:rgba(110,231,255,.12)}
   #sheet label.btn{display:inline-block;text-align:center;margin:0;font-size:13px;position:relative;overflow:hidden;cursor:pointer}
@@ -152,6 +153,9 @@
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x07090e);
   const camera = new THREE.PerspectiveCamera(50, 1, 0.02, 40);
+  let tapBurst = 0, tapT = 9;            // tikken = energie-uitbarsting in de scène Spektakel
+  const viewState = { ez: 2 };
+  canvas.addEventListener("pointerdown", () => { tapBurst = 1; tapT = 0; });
 
   scene.add(new THREE.AmbientLight(0x8890a8, 0.7));
   const key = new THREE.PointLight(0xffffff, 1.1, 0, 1.2);
@@ -519,12 +523,284 @@
     g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide })));
   }
 
+  // ===== Scène 6: Spektakel =====
+  const GLSL_NOISE = `
+    float hash(vec3 p){p=fract(p*0.3183099+.1);p*=17.0;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+    float vnoise(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.0-2.0*f);
+      return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),
+                 mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}
+    float fbm(vec3 p){float a=.5,s=0.;for(int i=0;i<4;i++){s+=a*vnoise(p);p*=2.02;a*=.5;}return s;}
+  `;
+  const GLSL_HSV = `vec3 hsv2rgb(vec3 c){vec4 K=vec4(1.,2./3.,1./3.,3.);vec3 p=abs(fract(c.xxx+K.xyz)*6.-K.www);return c.z*mix(K.xxx,clamp(p-K.xxx,0.,1.),c.y);}`;
+  const hslc = (h, s, l) => new THREE.Color().setHSL(((h % 1) + 1) % 1, s, l);
+  let glowTex = null;
+  function glowTexture() {
+    if (glowTex) return glowTex;
+    const c = document.createElement("canvas"); c.width = c.height = 128;
+    const x = c.getContext("2d"), gr = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(0.22, "rgba(255,255,255,.5)");
+    gr.addColorStop(0.55, "rgba(255,255,255,.12)"); gr.addColorStop(1, "rgba(255,255,255,0)");
+    x.fillStyle = gr; x.fillRect(0, 0, 128, 128);
+    return (glowTex = new THREE.CanvasTexture(c));
+  }
+  const shaderMat = (vs, fs, uniforms, opts) => new THREE.ShaderMaterial(Object.assign({ vertexShader: vs, fragmentShader: fs, uniforms }, opts || {}));
+  const glowSprite = (color, scale, opacity) => {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false }));
+    s.scale.set(scale, scale, 1); return s;
+  };
+
+  function sceneSpektakel(g) {
+    const H = SH, D = 2.6, hx = 0.5, hy = H / 2, W = 1;
+    scene.background = new THREE.Color(0x010206);
+    const U = { uTime: { value: 0 }, uScale: { value: 1000 }, uFlash: { value: 0 } };
+    const coreP = new THREE.Vector3(0, 0, -D * 0.5);
+    const colA = new THREE.Color(), colB = new THREE.Color();
+    const additive = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false };
+
+    // ---- neon-grid wanden met lopende pulsen ----
+    const wallVS = "varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }";
+    const wallFS = `
+      uniform float uTime, uAxis, uFlip, uFlash; uniform vec3 uColor; uniform vec2 uCells, uSize; varying vec2 vUv;
+      void main(){
+        vec2 p=vUv*uCells; vec2 gd=abs(fract(p-0.5)-0.5)/fwidth(p);
+        float line=1.0-min(min(gd.x,gd.y),1.0);
+        float d=uAxis<0.5?vUv.x:vUv.y; d=uFlip>0.5?1.0-d:d;
+        float p1=pow(max(0.0,sin((d*7.0-uTime*1.6)*3.14159)),10.0);
+        float p2=pow(max(0.0,sin((d*3.0-uTime*0.9+1.7)*3.14159)),14.0);
+        vec2 q=(vUv-vec2(0.5,0.5))*uSize; float glow=exp(-dot(q,q)*9.0);
+        float fade=smoothstep(0.0,0.05,d)*(1.0-0.35*d);
+        vec3 col=uColor*(line*(0.30+2.6*p1+1.8*p2+uFlash*2.0)+0.02+glow*0.55);
+        gl_FragColor=vec4(col*fade,1.0);
+      }`;
+    const walls = [];
+    function gridWall(w, h, cols, rows, axis, flip, size) {
+      const m = shaderMat(wallVS, wallFS, {
+        uTime: U.uTime, uFlash: U.uFlash, uColor: { value: new THREE.Color() }, uAxis: { value: axis }, uFlip: { value: flip },
+        uCells: { value: new THREE.Vector2(cols, rows) }, uSize: { value: new THREE.Vector2(size[0], size[1]) }
+      }, { side: THREE.DoubleSide, extensions: { derivatives: true } });
+      walls.push(m); return m;
+    }
+    const nD = Math.round(D * 8), nH = Math.max(2, Math.round(H * 8));
+    plane(g, W, D, gridWall(W, D, 8, nD, 1, 0, [W, D]), 0, -hy, -D / 2, -Math.PI / 2, 0, 0);
+    plane(g, W, D, gridWall(W, D, 8, nD, 1, 1, [W, D]), 0, hy, -D / 2, Math.PI / 2, 0, 0);
+    plane(g, D, H, gridWall(D, H, nD, nH, 0, 0, [D, H]), -hx, 0, -D / 2, 0, Math.PI / 2, 0);
+    plane(g, D, H, gridWall(D, H, nD, nH, 0, 1, [D, H]), hx, 0, -D / 2, 0, -Math.PI / 2, 0);
+
+    // ---- portaal met draaiende spiraal aan het einde ----
+    const portalM = shaderMat(wallVS, `
+      uniform float uTime,uAsp,uHue; varying vec2 vUv;
+      vec3 pal(float t){return .5+.5*cos(6.2831*(t+vec3(0.,.33,.67)));}
+      void main(){
+        vec2 p=(vUv-.5)*vec2(uAsp,1.)*2.; float r=length(p), a=atan(p.y,p.x);
+        float arms=smoothstep(.15,.95,sin(a*5.-log(r+.001)*6.+uTime*2.2));
+        float rings=.5+.5*sin(r*28.-uTime*4.);
+        float core=1./(r*10.+.22);
+        vec3 col=pal(uHue+r*.45)*(arms*(.35+.65*rings)*smoothstep(1.7,.0,r)+core*1.3);
+        gl_FragColor=vec4(col,1.);
+      }`, { uTime: U.uTime, uAsp: { value: W / H }, uHue: { value: 0 } });
+    plane(g, W, H, portalM, 0, 0, -D, 0, 0, 0);
+
+    // ---- plasma-kern ----
+    const core = new THREE.Group(); core.position.copy(coreP); g.add(core);
+    const plasma = shaderMat(`
+      varying vec3 vP,vN,vV; void main(){ vP=position; vN=normalize(normalMatrix*normal);
+        vec4 mv=modelViewMatrix*vec4(position,1.0); vV=normalize(-mv.xyz); gl_Position=projectionMatrix*mv; }`, `
+      uniform float uTime,uBoost; uniform vec3 uC1,uC2; varying vec3 vP,vN,vV; ${GLSL_NOISE}
+      void main(){
+        vec3 p=normalize(vP)*2.2;
+        float n=fbm(p+vec3(0.,uTime*.5,uTime*.25)), n2=fbm(p*1.7-vec3(uTime*.4,0.,uTime*.2));
+        float ridge=1.0-abs(n*2.0-1.0);
+        float fres=pow(1.0-max(dot(normalize(vN),normalize(vV)),0.0),2.5);
+        vec3 col=mix(uC1,uC2,n2)*(0.25+1.25*pow(ridge,3.0))+(uC2*0.9+vec3(.12))*fres*0.9;
+        gl_FragColor=vec4(col*uBoost,1.0);
+      }`, { uTime: U.uTime, uBoost: { value: 1 }, uC1: { value: colA }, uC2: { value: colB } });
+    const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.085, 48, 32), plasma); core.add(sphere);
+    const haloA = glowSprite(0xffffff, 0.6, 0.5), haloB = glowSprite(0xffffff, 1.5, 0.2);
+    core.add(haloA); core.add(haloB);
+    const rings = new THREE.Group(); core.add(rings);
+    const ringMats = [0.15, 0.21, 0.28].map((r, i) => {
+      const m = new THREE.MeshBasicMaterial(Object.assign({ color: 0xffffff }, additive));
+      const t = new THREE.Mesh(new THREE.TorusGeometry(r, 0.0035, 8, 128), m);
+      t.rotation.set(i * 1.1, i * 0.7, 0); t.userData.i = i; rings.add(t); return m;
+    });
+
+    // ---- ringen van deeltjes om de kern (GPU) ----
+    const orbitVS = `
+      attribute vec3 aExt; uniform float uTime,uScale; varying vec3 vCol; varying float vA; ${GLSL_HSV}
+      void main(){
+        float r=position.x, sp=position.y, ph=position.z; float a=ph+uTime*sp;
+        vec3 p=vec3(cos(a)*r, sin(a*3.0+ph)*r*0.035, sin(a)*r);
+        float ct=cos(aExt.x), st=sin(aExt.x); p=vec3(p.x, p.y*ct-p.z*st, p.y*st+p.z*ct);
+        float cz=cos(aExt.x*1.7), sz=sin(aExt.x*1.7); p=vec3(p.x*cz-p.y*sz, p.x*sz+p.y*cz, p.z);
+        vec4 mv=modelViewMatrix*vec4(p,1.0); gl_Position=projectionMatrix*mv;
+        gl_PointSize=min(48.0, aExt.y*uScale/max(0.05,-mv.z));
+        vCol=hsv2rgb(vec3(aExt.z+uTime*0.03,0.7,1.0)); vA=0.45+0.55*sin(uTime*3.0+ph*10.0);
+      }`;
+    const softFS = "varying vec3 vCol; varying float vA; void main(){ float d=length(gl_PointCoord-.5); float a=smoothstep(.5,.0,d); gl_FragColor=vec4(vCol*(.5+vA),a*.95); }";
+    const NO = 3200, op = new Float32Array(NO * 3), oe = new Float32Array(NO * 3);
+    const discs = [0.35, 1.45, 2.45];
+    for (let i = 0; i < NO; i++) {
+      const r = 0.11 + Math.pow(Math.random(), 1.6) * 0.5;
+      op[i * 3] = r; op[i * 3 + 1] = (0.22 / Math.pow(r, 1.1)) * (0.7 + Math.random() * 0.6); op[i * 3 + 2] = Math.random() * 6.283;
+      const halo = Math.random() < 0.18;
+      oe[i * 3] = halo ? Math.random() * 3.14 : discs[i % 3] + (Math.random() - 0.5) * 0.1;
+      oe[i * 3 + 1] = 0.0035 + Math.random() * 0.007; oe[i * 3 + 2] = Math.random();
+    }
+    const og = new THREE.BufferGeometry();
+    og.setAttribute("position", new THREE.BufferAttribute(op, 3)); og.setAttribute("aExt", new THREE.BufferAttribute(oe, 3));
+    const orbit = new THREE.Points(og, shaderMat(orbitVS, softFS, { uTime: U.uTime, uScale: U.uScale }, additive));
+    orbit.frustumCulled = false; core.add(orbit);
+
+    // ---- vonken die uit het scherm op je afkomen ----
+    const sparkVS = `
+      attribute vec3 aExt; uniform float uTime,uScale; varying vec3 vCol; varying float vA; ${GLSL_HSV}
+      void main(){
+        float life=fract(uTime*aExt.x+aExt.y);
+        vec3 p=position*life*2.5; float c=cos(life*2.5), s=sin(life*2.5);
+        p=vec3(p.x*c-p.z*s*0.4, p.y-life*life*0.15, p.z*c+p.x*s*0.4);
+        vec4 mv=modelViewMatrix*vec4(p+vec3(0.,0.,0.),1.0); gl_Position=projectionMatrix*mv;
+        gl_PointSize=min(40.0,(0.012*(1.0-life*0.5))*uScale/max(0.05,-mv.z));
+        vCol=hsv2rgb(vec3(aExt.z+uTime*0.05,0.55,1.0)); vA=(1.0-life)*smoothstep(0.0,0.06,life)*1.5;
+      }`;
+    const NSP = 1100, sp = new Float32Array(NSP * 3), se = new Float32Array(NSP * 3);
+    for (let i = 0; i < NSP; i++) {
+      let x = Math.random() - 0.5, y = (Math.random() - 0.5), z = Math.random() - 0.15;
+      const l = Math.hypot(x, y, z) || 1; sp[i * 3] = x / l; sp[i * 3 + 1] = y / l; sp[i * 3 + 2] = z / l;
+      se[i * 3] = 0.12 + Math.random() * 0.25; se[i * 3 + 1] = Math.random(); se[i * 3 + 2] = Math.random();
+    }
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute("position", new THREE.BufferAttribute(sp, 3)); sg.setAttribute("aExt", new THREE.BufferAttribute(se, 3));
+    const sparks = new THREE.Points(sg, shaderMat(sparkVS, "varying vec3 vCol; varying float vA; void main(){ float d=length(gl_PointCoord-.5); gl_FragColor=vec4(vCol*2.0, smoothstep(.5,.0,d)*clamp(vA,0.,1.)); }", { uTime: U.uTime, uScale: U.uScale }, additive));
+    sparks.frustumCulled = false; sparks.position.copy(coreP); g.add(sparks);
+
+    // ---- sterrenstof dat twinkelt ----
+    const NF = 500, fp = new Float32Array(NF * 3), fe = new Float32Array(NF * 3);
+    for (let i = 0; i < NF; i++) {
+      fp[i * 3] = (Math.random() - 0.5) * W * 0.96; fp[i * 3 + 1] = (Math.random() - 0.5) * H * 0.96; fp[i * 3 + 2] = -Math.random() * D + 0.2;
+      fe[i * 3] = 0.002 + Math.random() * 0.004; fe[i * 3 + 1] = Math.random() * 6.28; fe[i * 3 + 2] = Math.random();
+    }
+    const fg = new THREE.BufferGeometry();
+    fg.setAttribute("position", new THREE.BufferAttribute(fp, 3)); fg.setAttribute("aExt", new THREE.BufferAttribute(fe, 3));
+    g.add(new THREE.Points(fg, shaderMat(`
+      attribute vec3 aExt; uniform float uTime,uScale; varying float vA;
+      void main(){ vec3 p=position+vec3(sin(uTime*.3+aExt.y)*.02,cos(uTime*.25+aExt.y*2.)*.02,0.);
+        vec4 mv=modelViewMatrix*vec4(p,1.0); gl_Position=projectionMatrix*mv;
+        gl_PointSize=min(24.0,aExt.x*uScale/max(0.05,-mv.z)); vA=.2+.8*pow(.5+.5*sin(uTime*(1.0+aExt.z*2.0)+aExt.y*9.),3.0); }`,
+      "varying float vA; void main(){ float d=length(gl_PointCoord-.5); gl_FragColor=vec4(vec3(.8,.9,1.)*1.2, smoothstep(.5,.0,d)*vA); }",
+      { uTime: U.uTime, uScale: U.uScale }, additive)));
+
+    // ---- iriserende kristallen in een baan ----
+    const crystalM = seed => shaderMat(`
+      varying vec3 vN,vV; void main(){ vN=normalize(normalMatrix*normal); vec4 mv=modelViewMatrix*vec4(position,1.0); vV=normalize(-mv.xyz); gl_Position=projectionMatrix*mv; }`, `
+      uniform float uTime,uSeed; varying vec3 vN,vV;
+      void main(){ float f=1.0-abs(dot(normalize(vN),normalize(vV)));
+        vec3 ir=0.5+0.5*cos(6.2831*(vec3(0.0,0.33,0.67)+f*1.3+uTime*0.08+uSeed));
+        gl_FragColor=vec4(ir*1.5, 0.14+0.8*pow(f,1.5)); }`,
+      { uTime: U.uTime, uSeed: { value: seed } }, Object.assign({ side: THREE.DoubleSide }, additive));
+    const crystals = [];
+    for (let i = 0; i < 11; i++) {
+      const geoms = [new THREE.OctahedronGeometry(1), new THREE.IcosahedronGeometry(1, 0), new THREE.TetrahedronGeometry(1.1), new THREE.OctahedronGeometry(1)];
+      const geo = geoms[i % 4], size = 0.035 + (i % 3) * 0.015;
+      const m = new THREE.Mesh(geo, crystalM(i * 0.09)); m.scale.set(size, size * (i % 4 === 3 ? 2.0 : 1), size);
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial(Object.assign({ color: 0xffffff, opacity: 0.55 }, additive)));
+      m.add(edges); g.add(m);
+      const front = i < 4;      // een paar kristallen zweven voorbij het scherm
+      crystals.push({ m, r: front ? 0.28 + i * 0.04 : 0.24 + (i % 5) * 0.08, sp: (0.25 + (i % 4) * 0.09) * (i % 2 ? 1 : -1), ph: i * 1.7,
+        cz: front ? -0.15 : coreP.z, cy: ((i % 5) - 2) * 0.05 * H, spin: 0.5 + i * 0.13 });
+    }
+
+    // ---- lichtbundels uit het plafond ----
+    const shafts = [];
+    [[-0.28, -0.55], [0.22, -1.1], [0.0, -1.7], [-0.15, -2.1]].forEach(([x, z], i) => {
+      const hgt = H;
+      const m = shaderMat("varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }",
+        "uniform vec3 uColor; uniform float uTime,uPh; varying vec2 vUv; void main(){ float a=pow(vUv.y,1.6)*(.55+.45*sin(uTime*1.3+uPh))*.34; gl_FragColor=vec4(uColor,a); }",
+        { uTime: U.uTime, uPh: { value: i * 1.9 }, uColor: { value: new THREE.Color() } }, Object.assign({ side: THREE.DoubleSide }, additive));
+      const c = new THREE.Mesh(new THREE.ConeGeometry(0.13, hgt, 28, 1, true), m);
+      c.position.set(x, hy - hgt / 2, z); g.add(c); shafts.push({ c, m, x, i });
+    });
+
+    // ---- schokgolven ----
+    const waveMats = [0, 1, 2, 3].map(() => new THREE.MeshBasicMaterial(Object.assign({ color: 0xffffff }, additive)));
+    const waves = waveMats.map(m => {
+      const r = new THREE.Mesh(new THREE.RingGeometry(0.99, 1.0, 128), m);
+      r.rotation.x = -Math.PI / 2; r.position.copy(coreP); g.add(r); return r;
+    });
+
+    // ---- bliksem ----
+    const NB = 7, SEG = 14, lpos = new Float32Array(NB * SEG * 2 * 3);
+    const lgeo = new THREE.BufferGeometry(), lattr = new THREE.BufferAttribute(lpos, 3);
+    lattr.setUsage(THREE.DynamicDrawUsage); lgeo.setAttribute("position", lattr);
+    const lines = new THREE.LineSegments(lgeo, new THREE.LineBasicMaterial(Object.assign({ color: 0xd6eeff }, additive)));
+    lines.frustumCulled = false; g.add(lines);
+    const impacts = [];
+    for (let i = 0; i < NB; i++) { const s = glowSprite(0xbfe6ff, 0.16, 0); g.add(s); impacts.push(s); }
+    function regen(count) {
+      for (let b = 0; b < NB; b++) {
+        const on = b < count; let ex, ey, ez; const r = Math.random();
+        if (r < 0.3) { ex = Math.random() < 0.5 ? -hx : hx; ey = (Math.random() - 0.5) * H; ez = -Math.random() * D; }
+        else if (r < 0.6) { ex = Math.random() - 0.5; ey = Math.random() < 0.5 ? -hy : hy; ez = -Math.random() * D; }
+        else { ex = Math.random() - 0.5; ey = (Math.random() - 0.5) * H; ez = -D; }
+        let px = coreP.x, py = coreP.y, pz = coreP.z;
+        for (let s = 0; s < SEG; s++) {
+          const f = (s + 1) / SEG, amp = 0.05 * Math.sin(Math.PI * f) + 0.004, last = s === SEG - 1;
+          const nx = on ? coreP.x + (ex - coreP.x) * f + (last ? 0 : (Math.random() - 0.5) * amp * 2) : coreP.x;
+          const ny = on ? coreP.y + (ey - coreP.y) * f + (last ? 0 : (Math.random() - 0.5) * amp * 2) : coreP.y;
+          const nz = on ? coreP.z + (ez - coreP.z) * f + (last ? 0 : (Math.random() - 0.5) * amp * 2) : coreP.z;
+          const o = (b * SEG + s) * 6;
+          lpos[o] = px; lpos[o + 1] = py; lpos[o + 2] = pz; lpos[o + 3] = nx; lpos[o + 4] = ny; lpos[o + 5] = nz;
+          px = nx; py = ny; pz = nz;
+        }
+        impacts[b].position.set(ex, ey, ez); impacts[b].material.opacity = on ? 0.9 : 0;
+      }
+      lattr.needsUpdate = true;
+    }
+
+    // ---- animatie ----
+    let acc = 0, flashV = 0;
+    updaters.push((t, dt) => {
+      U.uTime.value = t; U.uScale.value = innerWidth * renderer.getPixelRatio() * viewState.ez;
+      tapBurst = Math.max(0, tapBurst - dt * 0.7); tapT += dt;
+      const h0 = t * 0.04;
+      colA.copy(hslc(h0, 0.9, 0.55)); colB.copy(hslc(h0 + 0.5, 0.9, 0.62));
+      walls.forEach((w, i) => w.uniforms.uColor.value.copy(i < 2 ? colA : colB));
+      portalM.uniforms.uHue.value = h0;
+      haloA.material.color.copy(colB); haloB.material.color.copy(colA);
+      ringMats.forEach((m, i) => m.color.copy(i % 2 ? colA : colB));
+      const pulse = 1 + 0.07 * Math.sin(t * 3.0) + tapBurst * 0.55;
+      sphere.scale.setScalar(pulse); plasma.uniforms.uBoost.value = 1 + tapBurst * 1.2;
+      haloA.scale.setScalar(0.6 * (1 + 0.1 * Math.sin(t * 2.2) + tapBurst * 0.8)); haloB.scale.setScalar(1.5 + tapBurst * 1.2);
+      rings.children.forEach((r, i) => { r.rotation.x += dt * (0.4 + i * 0.25); r.rotation.y += dt * (0.3 - i * 0.12); r.rotation.z += dt * 0.15 * (i + 1); });
+      crystals.forEach(c => {
+        const a = c.ph + t * c.sp;
+        c.m.position.set(Math.cos(a) * c.r, c.cy + Math.sin(a * 1.7) * 0.06 * H, c.cz + Math.sin(a) * c.r * 0.9);
+        c.m.rotation.x += dt * c.spin; c.m.rotation.y += dt * c.spin * 0.7;
+      });
+      shafts.forEach(s => { s.c.rotation.z = Math.sin(t * 0.4 + s.i) * 0.12; s.c.position.x = s.x + Math.sin(t * 0.3 + s.i * 2) * 0.1; s.m.uniforms.uColor.value.copy(s.i % 2 ? colA : colB); });
+      waves.forEach((w, i) => {
+        const ph = ((t / 4.2 + i / 3) % 1);
+        if (i < 3) { w.scale.setScalar(0.12 + ph * 7.5); waveMats[i].opacity = Math.pow(1 - ph, 2) * 0.8; waveMats[i].color.copy(i % 2 ? colA : colB); }
+        else { const p2 = tapT / 1.8; w.visible = p2 < 1; if (w.visible) { w.scale.setScalar(0.12 + p2 * 9); waveMats[3].opacity = (1 - p2) * 1.0; waveMats[3].color.set(0xffffff); } }
+      });
+      acc += dt;
+      const burst = tapBurst > 0.05;
+      if (acc > (burst ? 0.04 : 0.11)) {
+        acc = 0;
+        const on = Math.random() < 0.3 + tapBurst * 0.7;
+        regen(on ? (burst ? NB : 1 + Math.floor(Math.random() * 3)) : 0);
+        flashV = on ? 0.6 : 0;
+      }
+      U.uFlash.value += (flashV + tapBurst * 0.8 - U.uFlash.value) * Math.min(1, dt * 14);
+    });
+  }
+
   // ---------- scène-register ----------
   const SCENES = [
     { id: "kamer", name: "Kamer", build: sceneKamer },
     { id: "aquarium", name: "Aquarium", build: sceneAquarium },
     { id: "gang", name: "Gang", build: sceneGang },
-    { id: "ruimte", name: "Ruimte", build: sceneRuimte }
+    { id: "ruimte", name: "Ruimte", build: sceneRuimte },
+    { id: "spektakel", name: "✨ Spektakel", build: sceneSpektakel }
   ];
   let sceneId = SCENES.some(s => s.id === settings.scene) ? settings.scene : "kamer";
 
@@ -551,7 +827,7 @@
     if (stereo) list.push({ id: "stereo", name: "Stereofoto" });
     list.forEach(s => {
       const b = document.createElement("button");
-      b.className = "btn" + (s.id === sceneId ? " sel" : "");
+      b.className = "btn" + (s.id === sceneId ? " sel" : "") + (s.id === "spektakel" ? " wide" : "");
       b.textContent = s.name;
       b.onclick = () => { setScene(s.id); closeSheet(); };
       box.appendChild(b);
@@ -684,7 +960,7 @@
   });
 
   // ---------- instellingen-venster ----------
-  const APP_VERSION = "1.2.2";
+  const APP_VERSION = "1.3.0";
   const scrim = $("scrim");
   function syncUi() {
     $("sw").value = settings.sw; $("swv").textContent = settings.sw + " cm";
@@ -850,6 +1126,7 @@
     // off-axis projectie: het scherm is een raam, de ogen bepalen de piramide
     const sw = settings.sw;
     const ex = eye.x / sw, ey = eye.y / sw, ez = Math.max(eye.z / sw, 0.3);
+    viewState.ez = ez;
     const n = 0.02, far = 40;
     const l = (-0.5 - ex) * n / ez, r = (0.5 - ex) * n / ez;
     const b = (-SH / 2 - ey) * n / ez, t = (SH / 2 - ey) * n / ez;
